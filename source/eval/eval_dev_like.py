@@ -69,6 +69,7 @@ import goal as goal_module
 import localiser as localiser_module
 import map_agent
 import mapping
+import navigator as navigator_module
 import numpy as np
 import vis_nav_sim as sim
 from common import cell_centre, cell_of, fmt, geodesic, textures, write_csv
@@ -85,6 +86,12 @@ from vis_nav_sdk.session import Arrival, Result
 ROWS = COLS = 31
 MSAA = 4
 MAX_STEPS = 10_000
+STALL_STILL = 40
+"""FORWARD ticks without the true pose moving that end a forced start."""
+STALL_MAX = 300
+"""Most ticks of a forced start."""
+STALL_STARTS = {"wall": 0, "angled": 9}
+"""``--stall-start``: the LEFT ticks (9 x 3.44 = 31 deg) before the FORWARDs into the wall."""
 ROUTES = 2
 CAPTURE_EVERY = 3
 CAMERA = {"width": 320, "height": 240, "fx": 92.0, "cx": 160.0, "cy": 120.0}
@@ -158,6 +165,7 @@ FIELDS = [
     "fixes_layout_failed",
     "lost_events",
     "wall_guard_events",
+    "recoveries",
     "online_fallback_ticks",
     "online_forward_dx_m",
     "online_backward_dx_m",
@@ -573,6 +581,7 @@ class DevAgent(ServerFrames):
     maze: Truth
     goal_info: Goal
     geodesic: np.ndarray
+    start_turns: int | None = None
 
     def setup(self, info) -> None:
         super().setup(info)
@@ -583,6 +592,10 @@ class DevAgent(ServerFrames):
         self.previous_pose: tuple | None = None
         self.own_heading_deg = math.nan
         self.view_inliers: int | None = None
+        self.start_pose, self.start_ticks, self.start_still = None, 0, 0
+        self.handover: tuple[int, tuple] | None = None
+        self.recovery_marks: list[tuple[int, int, str]] = []
+        self.plan_ticks: list[int] = []
 
     def _yaw_to_view0(self, image):
         """MapAgent's, plus the inlier count of the goal view it chose (``view_inliers``)."""
@@ -606,18 +619,46 @@ class DevAgent(ServerFrames):
             self.view_inliers = next(n for f, n in offsets if f is chosen)
         return yaw
 
+    def start_action(self, session) -> str | None:
+        """The next tick of the forced start (``--stall-start``), None once the robot has been
+        driven into the wall (its true pose still for STALL_STILL FORWARD ticks) or at STALL_MAX."""
+        pose = session.pose()
+        moved = self.start_pose is None or math.dist(pose[:2], self.start_pose[:2]) > 1e-3
+        self.start_still = 0 if moved or self.last != "FORWARD" else self.start_still + 1
+        self.start_pose, self.start_ticks = pose, self.start_ticks + 1
+        if self.start_still >= STALL_STILL or self.start_ticks > STALL_MAX:
+            return None
+        return "LEFT" if self.start_ticks <= self.start_turns else "FORWARD"
+
     def act(self, obs: Observation):
         session = self.factory.session
         taken = self.last
         VO["called"] = VO["fallback"] = False
         started = time.perf_counter()
-        decision, ticks = super().act(obs)
+        forced = self.start_action(session) if self.start_turns is not None else None
+        if self.start_turns is not None and forced is None:
+            self.start_turns = None  # handed over
+            self.blocked.clear()
+            self.handover = (obs.step, tuple(session.pose()))
+        if forced is None:
+            decision, ticks = super().act(obs)
+        else:  # MapAgent keeps tracking, with its recovery off, but the script moves
+            config, self.config = (
+                self.config,
+                dataclasses.replace(self.config, stall_recovery=False),
+            )
+            super().act(obs)
+            self.config, self.queue = config, []
+            self.last, decision, ticks = forced, getattr(Action, forced), 1
         self.act_s.append(time.perf_counter() - started)
         pose = session.pose()
         maze = self.maze
         estimate = self.update.estimate
         if self.update.replan:
             self.plans.append(self.update.path)
+            self.plan_ticks.append(self.navigator.ticks)
+        if self.recovered:
+            self.recovery_marks.append((obs.step, len(self.plans), self.recovered))
         applied = (
             geometry.between(self.previous_pose, pose)
             if self.previous_pose is not None and taken is not None
@@ -649,6 +690,10 @@ class DevAgent(ServerFrames):
                 "vo_source": self.localiser.source,
                 "grey_diff": self.localiser.grey_diff,
                 "blocked": blocked,
+                "candidate": estimate.candidate,
+                "layout": estimate.layout,
+                "jump": estimate.jump,
+                "attempt": estimate.attempt,
                 "geodesic": float(self.geodesic[cell_of(maze.world, maze.free, *pose[:2])]),
             }
         )
@@ -836,6 +881,7 @@ def score_run(agent: DevAgent, goal: Goal, repeat: int, result, session, args) -
         "fixes_layout_failed": counts["layout"],
         "lost_events": agent.localiser.lost_events,
         "wall_guard_events": agent.guard_events,
+        "recoveries": len(agent.recoveries),
         "online_fallback_ticks": sum(t["vo_source"] == "online" for t in log),
         **online_values(agent.localiser),
         "wall_contact_ticks": sum(t["blocked"] for t in log),
@@ -1152,6 +1198,12 @@ def main() -> None:
         help="height_offset of the render() goal photos (goals 1+): "
         f"{TARGET_HEIGHT_OFFSET} reproduces targets(), 0.15 is the frame camera's",
     )
+    p.add_argument(
+        "--stall-start",
+        choices=list(STALL_STARTS),
+        help="start every run driven into a wall by scripted ticks (angled: turned ~30 deg first), "
+        "then hand over to MapAgent",
+    )
     p.add_argument("--rebuild", action="store_true", help="rebuild the frozen map")
     p.add_argument("--only", default="", help="comma-separated goal ids to run (default: all)")
     p.add_argument("--tag", default="", help="suffix of the output directory, <seed>-<tag>")
@@ -1231,6 +1283,7 @@ def main() -> None:
         if only and goal.id not in only:
             continue
         for repeat in range(args.repeats):
+            agent.start_turns = STALL_STARTS.get(args.stall_start)
             result, session = drive(agent, factory, goal, repeat, args)
             row, tick_rows = score_run(agent, goal, repeat, result, session, args)
             rows.append(row)
@@ -1253,6 +1306,49 @@ def main() -> None:
                 f"{'agrees' if row['sdk_agrees'] else 'DISAGREES'}",
                 flush=True,
             )
+            if args.stall_start:
+                print(f"  handed over at {agent.handover}, recoveries {agent.recoveries}")
+                for t in agent.log:
+                    if t["candidate"] is not None:
+                        c = t["candidate"]
+                        truth = t["consistent"]
+                        print(
+                            f"  fix candidate tick {t['tick']} {t['mode']} {t['status']}: jump "
+                            f"{t['jump']:.2f} m, layout {t['layout']:.2f}, candidate error "
+                            f"{math.dist(c[:2], truth[:2]):.2f} m / "
+                            f"{abs(math.degrees(geometry.wrap(c[2] - truth[2]))):.0f} deg, "
+                            f"estimate error {math.dist(t['estimate'][:2], truth[:2]):.2f} m, "
+                            f"lost {t['lost']}, gap (candidate - estimate) "
+                            f"{c[0] - t['estimate'][0]:+.3f} {c[1] - t['estimate'][1]:+.3f} m "
+                            f"{math.degrees(geometry.wrap(c[2] - t['estimate'][2])):+.1f} deg"
+                        )
+                for t in agent.log:
+                    if (a := t["attempt"]) is not None:
+                        f = lambda p: " ".join(f"{v:+.2f}" for v in p)  # noqa: E731
+                        print(
+                            f"  confirmation tick {t['tick']}: held (tick {a['held_tick']}) "
+                            f"{f(a['held'])}, moved on {f(a['propagated'])}, new {f(a['new'])}: "
+                            f"{a['metres']:.3f} m {a['degrees']:+.1f} deg, "
+                            f"{'AGREED' if a['agreed'] else 'no'}"
+                        )
+                edges = agent.navigator.blocked
+                span = navigator_module.BLOCK_TICKS
+
+                def uses(plan, edge) -> bool:
+                    pairs = zip(plan.nodes[:-1], plan.nodes[1:], strict=True)
+                    return any((min(a, b), max(a, b)) == edge for a, b in pairs)
+
+                broken = [
+                    (i, e)
+                    for i, (p, t) in enumerate(zip(agent.plans, agent.plan_ticks, strict=True))
+                    for e, expiry in edges.items()
+                    if expiry - span <= t < expiry and uses(p, e)
+                ]
+                print(
+                    f"  blocked edges (edge: expires at navigator tick) {edges}; (log tick, plan "
+                    f"count, reason) at each recovery {agent.recovery_marks}; plans made while "
+                    f"an edge was blocked that use it: {broken}"
+                )
             agent.store.sift.flush()
     write_csv(out / "runs.csv", FIELDS, rows)
     write_csv(out / "ticks.csv", TICK_FIELDS, ticks)
