@@ -111,3 +111,29 @@ def test_test_local_never_reaches_the_session(tiny_maze, monkeypatch, capsys):
 def test_homing_turns_by_the_estimate_not_the_view():
     agent = _homing_agent(view=(0, 0.0))  # the view says aligned; the estimate is 20 deg off
     assert agent._home(SimpleNamespace(image=None))[0] == "LEFT"
+
+
+def test_run_log_is_written_in_the_replay_format(tiny_maze, tmp_path):
+    import json
+
+    import cv2
+
+    agent = MapAgent(tiny_maze, goal_override=(0.0, 0.0, 0.0), log_root=tmp_path)
+    run(
+        agent,
+        f"local:{SEED}",
+        viewer=False,
+        quiet=True,
+        check=False,
+        confirm=False,
+        browser=False,
+        motion_noise=False,
+        max_steps=MAX_STEPS,
+    )
+    (log,) = tmp_path.iterdir()
+    rows = [json.loads(line) for line in (log / "events.jsonl").read_text().splitlines()]
+    assert rows and rows[-1]["returned_action"] == "CHECKIN"
+    assert [r["index"] for r in rows] == list(range(len(rows)))
+    for key in ("controller_mode", "estimated_pose_xyyaw_rad", "localization_status", "vo_source"):
+        assert key in rows[0]
+    assert cv2.imread(str(log / rows[-1]["image"])) is not None

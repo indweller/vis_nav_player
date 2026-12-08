@@ -38,6 +38,11 @@ the localiser sees every frame:
     uv run source/map_agent.py --local 7
     uv run source/map_agent.py --challenge <id>
     uv run source/map_agent.py --test-local --data data/<id>   # offline check, no session
+
+Each run is logged (--no-log to disable) to results/runs/<challenge>/<timestamp>/, in the format
+eval/replay_log.py reads: images/<tick>.png and events.jsonl, a row per tick with the action,
+mode, estimate (x, y, yaw, sigma), fix status and jump, VO source, waypoint and goal. The files are
+written by a background thread, so a tick costs a frame copy and a queue put.
 """
 
 from __future__ import annotations
@@ -45,6 +50,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import queue
+import threading
 import time
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -61,6 +68,7 @@ import planner as planner_module
 from geometry import Camera, FloorMask, Pose, between, wrap
 from goal import find_goal
 from localiser import Localiser
+from paths import ROOT
 from servo import Servo
 from vis_nav_sdk import Action, Agent, Observation, Result, SessionInfo, run
 
@@ -123,6 +131,36 @@ def config_from(args: argparse.Namespace) -> Config:
     return Config(**{f.name: getattr(args, f.name) for f in fields(Config)})
 
 
+class RunLog:
+    """A run's frames (``images/<tick>.png``) and ``events.jsonl``, written by a thread."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        (directory / "images").mkdir(parents=True, exist_ok=True)
+        self.queue: queue.SimpleQueue = queue.SimpleQueue()
+        self.tick = 0
+        self.thread = threading.Thread(target=self._write, daemon=True)
+        self.thread.start()
+
+    def add(self, image: np.ndarray, row: dict) -> None:
+        """Queue the frame and ``row`` (the tick's ``index`` and ``image`` are added)."""
+        name = f"images/{self.tick:08d}.png"
+        self.queue.put((name, image.copy(), {"index": self.tick, "image": name, **row}))
+        self.tick += 1
+
+    def close(self) -> None:
+        self.queue.put(None)
+        self.thread.join()
+
+    def _write(self) -> None:
+        with (self.directory / "events.jsonl").open("w") as events:
+            while (item := self.queue.get()) is not None:
+                name, image, row = item
+                cv2.imwrite(str(self.directory / name), image, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                events.write(json.dumps(row) + "\n")
+                events.flush()
+
+
 def load_motion(root: Path, routes, camera: Camera, floor: FloorMask) -> dict[str, dict]:
     """mapping.calibrate over the exploration routes, kept in ``root/motion.json`` beside a
     "fingerprint" key (caches.MOTION), which is checked on loading and not returned."""
@@ -147,11 +185,14 @@ class MapAgent(Agent):
         goal_override: Pose | None = None,
         rebuild: bool = False,
         solver: str = mapping.SOLVER,
+        log_root: Path | None = None,
     ) -> None:
         """``config``: the tuning parameters (``Config()`` if None).
         ``goal_override``: a goal pose in the map frame, used instead of ``find_goal``.
         ``rebuild``: make the three caches (map, motion, links) again rather than load them.
-        ``solver``: the pose-graph backend when the map is built (mapping.SOLVERS)."""
+        ``solver``: the pose-graph backend when the map is built (mapping.SOLVERS).
+        ``log_root``: where a session's run log goes, in a timestamped folder (None: none)."""
+        self.log_root = log_root
         self.config = config or Config()
         self.root = Path(data_dir)
         self.goal_override = goal_override
@@ -216,6 +257,7 @@ class MapAgent(Agent):
         self.view: tuple[int, float] | None = None
         """Homing: the goal view the frame matched and the yaw to view 0 it gave."""
         self.result: Result | None = None
+        self.run_log: RunLog | None = None
 
     # -- the session
 
@@ -255,11 +297,48 @@ class MapAgent(Agent):
             )
         self.servo = Servo(self.camera.fx, cx=self.camera.cx, min_matches=SERVO_MIN_MATCHES)
         self.goal_features = [self.servo.features(t) for t in info.targets]
+        if self.log_root is not None:
+            self.run_log = RunLog(self.log_root / time.strftime("%Y%m%dT%H%M%S"))
+            print(f"run log: {self.run_log.directory}", flush=True)
 
     def finish(self, result: Result | None) -> None:
         self.result = result
+        if self.run_log is not None:
+            self.run_log.close()
+            self.run_log = None
 
     def act(self, obs: Observation) -> tuple[Action, int]:
+        action, repeat = self._act(obs)
+        if self.run_log is not None:
+            self._log(obs, action)
+        return action, repeat
+
+    def _log(self, obs: Observation, action: Action) -> None:
+        e = self.update.estimate
+        status = e.status or ("rejected" if e.rejected else None)
+        waypoint = self.update.waypoint
+        self.run_log.add(
+            obs.image,
+            {
+                "returned_action": action.name,
+                "controller_mode": self.mode,
+                "replan": self.update.replan,
+                "checkin_reason": self.checkin_reason if action == Action.CHECKIN else None,
+                "estimated_pose_xyyaw_rad": [e.x, e.y, e.yaw],
+                "sigma_m": e.sigma_m,
+                "localization_status": status,
+                "localization_jump_m": e.jump,
+                "localization_lost": e.lost,
+                "vo_source": self.localiser.source,
+                "estimated_waypoint_xyyaw_rad": None
+                if waypoint is None
+                else [float(v) for v in waypoint],
+                "estimated_goal_xyyaw_rad": self.goal,
+                "sdk_steps_left": obs.steps_left,
+            },
+        )
+
+    def _act(self, obs: Observation) -> tuple[Action, int]:
         self.guarded = False
         self.view = None
         if self.navigator is None:
@@ -499,6 +578,9 @@ def main(argv: list[str] | None = None) -> None:
         default=mapping.SOLVER,
         help="pose-graph backend when the map is built (gtsam: uv sync --extra gtsam)",
     )
+    parser.add_argument(
+        "--no-log", action="store_true", help="do not save the run's frames and events.jsonl"
+    )
     add_config_arguments(parser)
     args = parser.parse_args(argv)
     if args.test_local:
@@ -509,8 +591,12 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     root = cli.exploration_data(args, args.data)
-    agent = MapAgent(root, config=config_from(args), rebuild=args.rebuild, solver=args.solver)
-    result = run(agent, cli.challenge(args), **cli.run_options(args))
+    challenge = cli.challenge(args)
+    log_root = None if args.no_log else ROOT / "results" / "runs" / challenge.replace(":", "-")
+    agent = MapAgent(
+        root, config=config_from(args), rebuild=args.rebuild, solver=args.solver, log_root=log_root
+    )
+    result = run(agent, challenge, **cli.run_options(args))
     print(f"result: {result}")
 
 
