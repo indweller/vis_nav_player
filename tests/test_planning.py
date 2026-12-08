@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -244,3 +245,17 @@ def test_frozen_map_neighbours_stay_on_the_route():
     )
     assert list(store.neighbours(1, 5)) == [0, 1, 2, 3]
     assert list(store.neighbours(7, 2)) == [5, 6, 7, 8, 9]
+
+
+def test_a_held_fix_is_confirmed_in_the_map_frame():
+    localiser = blank_localiser()
+    localiser.lost = True
+    assert (
+        localiser._gate((1.0, 0.0, math.pi / 2))[0] == "held"
+    )  # the estimate faces +x, the fix +y
+    localiser.pose = (0.5, 0.0, 0.0)  # 0.5 m ahead by the odometry: 0.5 m along +y on the map
+    status, moved, dropped = localiser._gate((1.02, 0.5, math.pi / 2))
+    assert (status, dropped) == ("accepted", 0)
+    (attempt,) = localiser.attempts
+    assert attempt["agreed"] and attempt["propagated"] == pytest.approx((1.0, 0.5, math.pi / 2))
+    assert attempt["metres"] == pytest.approx(0.02)

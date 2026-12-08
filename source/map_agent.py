@@ -379,6 +379,7 @@ class MapAgent(Agent):
                 "sigma_m": e.sigma_m,
                 "localization_status": status,
                 "localization_jump_m": e.jump,
+                "hold_confirmation": e.attempt,
                 "localization_lost": e.lost,
                 "vo_source": self.localiser.source,
                 "estimated_waypoint_xyyaw_rad": None

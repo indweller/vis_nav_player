@@ -11,9 +11,10 @@ blended with the estimate by their variances. A fix also needs the current frame
 lie on those of the matched frame and of the FIX_NEIGHBOURS frames either side of it, placed by
 their mapped poses (geometry.layout_score >= ``layout_min``): that drops look-alike places. A fix
 further from the estimate than max(GATE_M, 3 sigma) is not believed at once: it is held, and taken
-only if the next fix agrees with it (HOLD_AGREE_M, HOLD_AGREE_DEG), as a replacement of the
-estimate. With a ``focus`` set a fix is tried every tick, against the frames near the focus.
-With no accepted fix for ``lost_ticks`` ticks, or sigma over ``lost_sigma``, the robot
+only if the next fix agrees with it (HOLD_AGREE_M, HOLD_AGREE_DEG) in the map frame, the held fix
+moved on by the odometry since it was held, as a replacement of the estimate; each attempt is
+kept in ``attempts``. With a ``focus`` set a fix is tried every tick, against the frames near the
+focus. With no accepted fix for ``lost_ticks`` ticks, or sigma over ``lost_sigma``, the robot
 is lost: the search covers every mapped frame, and every fix needs that confirmation.
 """
 
@@ -32,6 +33,7 @@ from geometry import (
     Camera,
     FloorMask,
     Pose,
+    between,
     compose,
     epipolar_inliers,
     layout_score,
@@ -59,7 +61,7 @@ LOST_TICKS = 100
 LOST_SIGMA_M = 0.5
 GATE_M = 0.3
 HOLD_AGREE_M = 0.1
-HOLD_AGREE_DEG = 5.0
+HOLD_AGREE_DEG = 7.0
 HOLD_TICKS = 20
 """A held fix is dropped when no fix confirms it within this many ticks."""
 GREY_SIZE = (40, 30)
@@ -99,6 +101,8 @@ class Estimate(NamedTuple):
     """The layout score of this tick's fix candidate (NaN without one)."""
     candidate: Pose | None = None
     """This tick's fix candidate, whether or not the layout check passed it."""
+    attempt: dict | None = None
+    """This tick's attempt to confirm a held fix (Localiser.attempts), else None."""
 
 
 class Localiser:
@@ -137,8 +141,11 @@ class Localiser:
         self._was_lost = False
         self.lost_events = 0
         self.counts = {"accepted": 0, "held": 0, "rejected": 0, "layout": 0}
-        self.held: tuple[float, float, float, int] | None = None
-        """The held fix's gap to the estimate (dx, dy, dyaw) and the tick it was made."""
+        self.held: tuple[Pose, Pose, int] | None = None
+        """The held fix (map frame), the estimate when it was held, and the tick it was made."""
+        self.attempts: list[dict] = []
+        """Every attempt to confirm a held fix: tick, held tick, the held fix, it moved on by the
+        odometry since, the new fix, their distance (m) and yaw difference (deg), agreed."""
         self.previous = None
         self.focus: tuple[float, float] | None = None
         """A map position: while set, a fix is tried every tick against the mapped frames within
@@ -159,13 +166,14 @@ class Localiser:
         self.previous = view
 
         jump, status, rejected = 0.0, None, 0
+        attempts = len(self.attempts)
         candidate, layout = None, math.nan
         self.lost = self.since_fix >= self.lost_ticks or self.sigma > self.lost_sigma
         if self.lost and not self._was_lost:
             self.lost_events += 1
         self._was_lost = self.lost
         if self.focus is not None or self.ticks % self.fix_every == 0:
-            if self.held is not None and self.ticks - self.held[3] > HOLD_TICKS:
+            if self.held is not None and self.ticks - self.held[2] > HOLD_TICKS:
                 self.held, rejected = None, 1
             found = self._fix(view) if view.des is not None else None
             if found is not None:
@@ -186,22 +194,36 @@ class Localiser:
             self.lost,
             layout,
             candidate,
+            self.attempts[-1] if len(self.attempts) > attempts else None,
         )
 
     def _gate(self, fix: Pose) -> tuple[str, float, int]:
         """Take or hold ``fix``: ``(status, metres moved, held fixes dropped)``."""
-        x, y, yaw = self.pose
-        gap = (fix[0] - x, fix[1] - y, wrap(fix[2] - yaw))
+        gap = (fix[0] - self.pose[0], fix[1] - self.pose[1])
         held, self.held = self.held, None
-        if held is not None and (
-            math.hypot(gap[0] - held[0], gap[1] - held[1]) <= HOLD_AGREE_M
-            and abs(wrap(gap[2] - held[2])) <= math.radians(HOLD_AGREE_DEG)
-        ):
-            return "accepted", self._apply(fix, replace=True), 0
+        if held is not None:
+            moved = compose(held[0], between(held[1], self.pose))  # the held fix, now
+            metres = math.hypot(fix[0] - moved[0], fix[1] - moved[1])
+            degrees = math.degrees(wrap(fix[2] - moved[2]))
+            agreed = metres <= HOLD_AGREE_M and abs(degrees) <= HOLD_AGREE_DEG
+            self.attempts.append(
+                {
+                    "tick": self.ticks,
+                    "held_tick": held[2],
+                    "held": held[0],
+                    "propagated": moved,
+                    "new": fix,
+                    "metres": metres,
+                    "degrees": degrees,
+                    "agreed": agreed,
+                }
+            )
+            if agreed:
+                return "accepted", self._apply(fix, replace=True), 0
         dropped = int(held is not None)
-        if not self.lost and math.hypot(gap[0], gap[1]) <= max(GATE_M, 3 * self.sigma):
+        if not self.lost and math.hypot(*gap) <= max(GATE_M, 3 * self.sigma):
             return "accepted", self._apply(fix, replace=False), dropped
-        self.held = (*gap, self.ticks)
+        self.held = (fix, self.pose, self.ticks)
         self.counts["held"] += 1
         return "held", 0.0, dropped
 
