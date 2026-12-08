@@ -146,10 +146,12 @@ class MapAgent(Agent):
         config: Config | None = None,
         goal_override: Pose | None = None,
         rebuild: bool = False,
+        solver: str = mapping.SOLVER,
     ) -> None:
         """``config``: the tuning parameters (``Config()`` if None).
         ``goal_override``: a goal pose in the map frame, used instead of ``find_goal``.
-        ``rebuild``: make the three caches (map, motion, links) again rather than load them."""
+        ``rebuild``: make the three caches (map, motion, links) again rather than load them.
+        ``solver``: the pose-graph backend when the map is built (mapping.SOLVERS)."""
         self.config = config or Config()
         self.root = Path(data_dir)
         self.goal_override = goal_override
@@ -170,7 +172,7 @@ class MapAgent(Agent):
                 (self.root / name).unlink(missing_ok=True)
         t = time.perf_counter()
         self.store, self.routes = frozen_map.get(
-            self.root, self.camera_dict, self.floor, rebuild=rebuild
+            self.root, self.camera_dict, self.floor, rebuild=rebuild, solver=solver
         )
         self.timings["map load/build"] = time.perf_counter() - t
         t = time.perf_counter()
@@ -491,15 +493,23 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="make the map, motion and links caches again (they warn when stale)",
     )
+    parser.add_argument(
+        "--solver",
+        choices=sorted(mapping.SOLVERS),
+        default=mapping.SOLVER,
+        help="pose-graph backend when the map is built (gtsam: uv sync --extra gtsam)",
+    )
     add_config_arguments(parser)
     args = parser.parse_args(argv)
     if args.test_local:
         root = local_data_dir(args)
-        report_local(MapAgent(root, config=config_from(args), rebuild=args.rebuild), root)
+        report_local(
+            MapAgent(root, config=config_from(args), rebuild=args.rebuild, solver=args.solver), root
+        )
         return
 
     root = cli.exploration_data(args, args.data)
-    agent = MapAgent(root, config=config_from(args), rebuild=args.rebuild)
+    agent = MapAgent(root, config=config_from(args), rebuild=args.rebuild, solver=args.solver)
     result = run(agent, cli.challenge(args), **cli.run_options(args))
     print(f"result: {result}")
 

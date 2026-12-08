@@ -97,6 +97,8 @@ HORIZON_SHIFT_PX = 1.0
 boundary as a pixel-corner coordinate against a pixel-centre cy, and the wall's foot is on
 average half a row above the boundary: unshifted, ranges (and so visual odometry) read ~5%
 short of a forward tick's 0.03 m on mazes 7-9 (0.99 shifted)."""
+SOLVER = "scipy"
+"""The pose-graph backend, a key of SOLVERS: "scipy" or (the optional dependency) "gtsam"."""
 ODOM_SIGMA_M, ODOM_SIGMA_DEG = 0.0073, 0.97
 """A node-to-node odometry edge's spread: the measured per-frame visual odometry error (3.3 mm,
 0.43 degrees per axis) times sqrt(NODE_EVERY). A looser
@@ -189,17 +191,25 @@ class MapResult:
             variant.grid.save(Path(directory) / f"{prefix}_{name}.npz")
 
 
+PROGRESS_EVERY_S = 30.0
+"""Seconds between the pose-graph solve's progress lines."""
+
+
 class Timer:
     def __init__(self) -> None:
         self.seconds: dict[str, float] = {}
+        self.origin = time.perf_counter()
 
     @contextmanager
     def stage(self, name: str):
         start = time.perf_counter()
+        print(f"[{start - self.origin:7.1f}s] {name}: start", flush=True)
         try:
             yield
         finally:
-            self.seconds[name] = self.seconds.get(name, 0.0) + time.perf_counter() - start
+            end = time.perf_counter()
+            self.seconds[name] = self.seconds.get(name, 0.0) + end - start
+            print(f"[{end - self.origin:7.1f}s] {name}: done in {end - start:.1f}s", flush=True)
 
 
 # -- motion
@@ -426,8 +436,17 @@ def optimise(
     sparsity = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=shape)
     a_data = (1.0 / np.tile(anchor_sigma, len(anchors))).reshape(-1, 3)
 
+    progress = {"iteration": -1, "printed": time.perf_counter()}
+
     def jacobian(x: np.ndarray) -> csr_matrix:
         """d residuals / d x: an edge's rows hold d/d(x_i, y_i, yaw_i, x_j, y_j, yaw_j)."""
+        progress["iteration"] += 1
+        now = time.perf_counter()
+        if now - progress["printed"] >= PROGRESS_EVERY_S:
+            progress["printed"] = now
+            z = residuals(x) ** 2 / HUBER_SCALE**2
+            cost = 0.5 * HUBER_SCALE**2 * np.where(z <= 1, z, 2 * np.sqrt(z) - 1).sum()
+            print(f"  pose graph: iteration {progress['iteration']}, cost {cost:.4g}", flush=True)
         p = x.reshape(n, 3)
         c, s = np.cos(p[i, 2]), np.sin(p[i, 2])
         d = p[j, :2] - p[i, :2]
@@ -458,8 +477,60 @@ def optimise(
     return result.x.reshape(n, 3)
 
 
-def solve(tracked: list[Tracked], starts: list[Pose], closures: list[Closure]) -> list[np.ndarray]:
-    """Per route, the node poses optimised with ``closures``."""
+def optimise_gtsam(
+    initial: np.ndarray,
+    edges: np.ndarray,
+    measured: np.ndarray,
+    sigma: np.ndarray,
+    anchors: np.ndarray,
+    anchor_poses: np.ndarray,
+) -> np.ndarray:
+    """``optimise`` with gtsam: Pose2 variables, a BetweenFactor per edge under a Huber noise
+    model (on the factor's whitened norm, where scipy's is per residual), a PriorFactor per
+    anchor, Levenberg-Marquardt. Yaws are returned unwrapped, within pi of the initial ones."""
+    try:
+        import gtsam
+    except ImportError as error:
+        raise SystemExit("--solver gtsam needs gtsam: uv sync --extra gtsam") from error
+
+    graph = gtsam.NonlinearFactorGraph()
+    huber = gtsam.noiseModel.mEstimator.Huber.Create(HUBER_SCALE)
+    for (i, j), (x, y, yaw), (sm, sa) in zip(edges, measured, sigma, strict=True):
+        base = gtsam.noiseModel.Diagonal.Sigmas(np.array([sm, sm, sa]))
+        noise = gtsam.noiseModel.Robust.Create(huber, base)
+        graph.add(gtsam.BetweenFactorPose2(int(i), int(j), gtsam.Pose2(x, y, yaw), noise))
+    prior = gtsam.noiseModel.Diagonal.Sigmas(
+        np.array([START_SIGMA_M, START_SIGMA_M, math.radians(START_SIGMA_DEG)])
+    )
+    for k, pose in zip(anchors, anchor_poses, strict=True):
+        graph.add(gtsam.PriorFactorPose2(int(k), gtsam.Pose2(*pose), prior))
+    values = gtsam.Values()
+    for k, pose in enumerate(initial):
+        values.insert(k, gtsam.Pose2(*pose))
+
+    printed = [time.perf_counter()]
+
+    def hook(iteration: int, before: float, after: float) -> None:
+        now = time.perf_counter()
+        if now - printed[0] >= PROGRESS_EVERY_S:
+            printed[0] = now
+            print(f"  pose graph: iteration {iteration}, cost {after:.4g}", flush=True)
+
+    params = gtsam.LevenbergMarquardtParams()
+    params.iterationHook = hook
+    solved = gtsam.LevenbergMarquardtOptimizer(graph, values, params).optimize()
+    out = np.array([[p.x(), p.y(), p.theta()] for p in map(solved.atPose2, range(len(initial)))])
+    out[:, 2] = initial[:, 2] + wrap(out[:, 2] - initial[:, 2])
+    return out
+
+
+SOLVERS = {"scipy": optimise, "gtsam": optimise_gtsam}
+
+
+def solve(
+    tracked: list[Tracked], starts: list[Pose], closures: list[Closure], solver: str = SOLVER
+) -> list[np.ndarray]:
+    """Per route, the node poses optimised with ``closures`` by the ``solver`` backend."""
     sizes = [len(t.nodes) for t in tracked]
     first = np.concatenate([[0], np.cumsum(sizes)])
     initial = np.concatenate([t.poses[::NODE_EVERY] for t in tracked])
@@ -475,7 +546,7 @@ def solve(tracked: list[Tracked], starts: list[Pose], closures: list[Closure]) -
         edges.append((first[c.a[0]] + c.a[1] // NODE_EVERY, first[c.b[0]] + c.b[1] // NODE_EVERY))
         measured.append(c.pose)
         sigma.append((CLOSURE_SIGMA_M, math.radians(CLOSURE_SIGMA_DEG)))
-    solved = optimise(
+    solved = SOLVERS[solver](
         initial,
         np.array(edges),
         np.array(measured),
@@ -502,19 +573,19 @@ def consistent(
 
 
 def solve_rounds(
-    tracked: list[Tracked], starts: list[Pose], closures: list[Closure]
+    tracked: list[Tracked], starts: list[Pose], closures: list[Closure], solver: str = SOLVER
 ) -> tuple[list[np.ndarray], list[Closure]]:
     """The node poses and the closures kept: those within PRE_GATE_M / _DEG of the dead
     reckoning, then solved and filtered by ``consistent`` for up to ROUNDS rounds."""
     dead_reckoned = [t.poses[::NODE_EVERY] for t in tracked]
     kept = [c for c in closures if consistent(c, dead_reckoned, PRE_GATE_M, PRE_GATE_DEG)]
     for _ in range(ROUNDS):
-        poses = solve(tracked, starts, kept)
+        poses = solve(tracked, starts, kept, solver)
         agreeing = [c for c in kept if consistent(c, poses)]
         if len(agreeing) == len(kept):
             return poses, kept
         kept = agreeing
-    return solve(tracked, starts, kept), kept
+    return solve(tracked, starts, kept, solver), kept
 
 
 def make_grid(tracked: list[Tracked], poses: list[np.ndarray]) -> OccupancyMap:
@@ -534,8 +605,10 @@ def build(
     floor: FloorMask | None = None,
     *,
     variants: Sequence[str] = ("odom", "graph"),
+    solver: str = SOLVER,
 ) -> MapResult:
-    """The maps of ``variants`` ("odom", "graph") from the exploration ``routes``."""
+    """The maps of ``variants`` ("odom", "graph") from the exploration ``routes``; the graph's
+    poses solved by the ``solver`` backend."""
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + HORIZON_SHIFT_PX})
     floor = floor or FloorMask.load()
     timer = Timer()
@@ -574,7 +647,7 @@ def build(
     if "graph" in variants:
         closures, result.candidates, result.codebook = find_closures(tracked, timer)
         with timer.stage("optimise"):
-            poses, kept = solve_rounds(tracked, starts, closures)
+            poses, kept = solve_rounds(tracked, starts, closures, solver)
             for c in kept:
                 c.accepted = True
         with timer.stage("grid"):

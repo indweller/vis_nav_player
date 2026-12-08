@@ -13,6 +13,10 @@ dependencies = [
     "scipy>=1.10",
 ]
 
+[project.optional-dependencies]
+# The pose-graph solve's alternative backend (mapping.py --solver gtsam):  uv sync --extra gtsam
+gtsam = ["gtsam>=4.2"]
+
 [tool.uv]
 package = true
 # `uv sync` installs the core, dev, and the local simulator (3 MB): --local works out of

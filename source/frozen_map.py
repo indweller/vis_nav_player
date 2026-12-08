@@ -231,9 +231,16 @@ def every_frame_poses(result: mapping.MapResult) -> list[np.ndarray]:
     return out
 
 
-def freeze(routes: list[mapping.Route], camera_dict: dict, floor: FloorMask, path: Path) -> None:
-    """Build the graph variant over ``routes`` and write ``path`` and the SIFT sidecar."""
-    result = mapping.build(routes, camera_dict, floor, variants=("graph",))
+def freeze(
+    routes: list[mapping.Route],
+    camera_dict: dict,
+    floor: FloorMask,
+    path: Path,
+    solver: str = mapping.SOLVER,
+) -> None:
+    """Build the graph variant over ``routes`` (its poses solved by ``solver``) and write
+    ``path`` and the SIFT sidecar."""
+    result = mapping.build(routes, camera_dict, floor, variants=("graph",), solver=solver)
     poses = every_frame_poses(result)
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + mapping.HORIZON_SHIFT_PX})
     store = SiftStore(routes, camera, floor, path.parent)
@@ -283,14 +290,19 @@ def load(path: Path, routes: list[mapping.Route], floor: FloorMask) -> FrozenMap
 
 
 def get(
-    root: Path, camera_dict: dict, floor: FloorMask, *, rebuild: bool = False
+    root: Path,
+    camera_dict: dict,
+    floor: FloorMask,
+    *,
+    rebuild: bool = False,
+    solver: str = mapping.SOLVER,
 ) -> tuple[FrozenMap, list[mapping.Route]]:
     """The frozen map of the recording at ``root``: loaded from ``root/map_graph.npz`` when
-    present, else (or with ``rebuild``) built and saved first."""
+    present, else (or with ``rebuild``) built, its graph solved by ``solver``, and saved first."""
     routes = mapping.load_routes(root)
     path = root / MAP_NAME
     if rebuild or not path.exists():
         for sidecar in [*root.glob("sift_r*.npz"), *root.glob("points_r*.npz")]:
             sidecar.unlink()
-        freeze(routes, camera_dict, floor, path)
+        freeze(routes, camera_dict, floor, path, solver)
     return load(path, routes, floor), routes
