@@ -10,6 +10,21 @@ import pytest
 from geometry import FLOOR_MASK_PATH
 
 SEED = 7
+
+
+def pytest_addoption(parser) -> None:
+    parser.addoption("--slow", action="store_true", help="also run the tests marked slow")
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    if config.getoption("--slow"):
+        return
+    skip = pytest.mark.skip(reason="slow: pass --slow")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip)
+
+
 DRIVE = [("FORWARD", 40), ("LEFT", 15), ("FORWARD", 30), ("RIGHT", 15), ("FORWARD", 20)]
 
 

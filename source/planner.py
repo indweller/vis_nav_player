@@ -15,6 +15,7 @@ An edge weighs its metric length plus ``turn_cost`` metres per radian of heading
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from multiprocessing.pool import ThreadPool
 from pathlib import Path as FilePath
@@ -219,18 +220,26 @@ class PlaceGraph:
         near = self.tree.query_ball_point(pose[:2], self.connect_m)
         return np.array(near if near else [self.tree.query(pose[:2])[1]], int)
 
-    def plan(self, start: Pose, goal: Pose) -> Path | None:
+    def plan(self, start: Pose, goal: Pose, avoid: Collection[tuple[int, int]] = ()) -> Path | None:
         """The cheapest path from the ``start`` pose to the ``goal`` pose, joined to the graph
-        as above; None if they are not connected."""
+        as above, without the ``avoid`` edges (node id pairs, either order); None if they are
+        not connected."""
         s, g = self.n, self.n + 1
         ends = []
         for index, pose in ((s, start), (g, goal)):
             nodes = self._attach(pose)
             cost = self._weight(np.tile(np.array(pose, float), (len(nodes), 1)), self.poses[nodes])
             ends.append((np.full(len(nodes), index), nodes, cost))
-        rows = np.concatenate([self.pairs[:, 0], *(e[0] for e in ends)])
-        cols = np.concatenate([self.pairs[:, 1], *(e[1] for e in ends)])
-        data = np.concatenate([self.weights, *(e[2] for e in ends)])
+        pairs, weights = self.pairs, self.weights
+        if len(avoid):
+            low, high = pairs.min(axis=1), pairs.max(axis=1)
+            keys = low * self.n + high
+            blocked = [min(a, b) * self.n + max(a, b) for a, b in avoid]
+            keep = ~np.isin(keys, blocked)
+            pairs, weights = pairs[keep], weights[keep]
+        rows = np.concatenate([pairs[:, 0], *(e[0] for e in ends)])
+        cols = np.concatenate([pairs[:, 1], *(e[1] for e in ends)])
+        data = np.concatenate([weights, *(e[2] for e in ends)])
         graph = csr_matrix((data, (rows, cols)), shape=(self.n + 2,) * 2)
         distance, before = dijkstra(graph, directed=False, indices=s, return_predecessors=True)
         if not math.isfinite(distance[g]):

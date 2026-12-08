@@ -85,6 +85,7 @@ only-include = ["source"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: minutes long; runs only with --slow"]
 
 [tool.ruff]
 line-length = 100

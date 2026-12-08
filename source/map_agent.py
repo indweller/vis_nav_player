@@ -18,6 +18,18 @@ the localiser sees every frame:
     toward it for clip(round(error / turn rate), 1, --max-turn-ticks) ticks;
   - wall guard: a FORWARD with the centre column's wall range under --guard-m becomes BACKWARD
     for 2 ticks, and the path is replanned;
+  - stall recovery (--no-stall-recovery disables it): a FORWARD tick is blocked when its frame
+    barely differs from the last (BLOCKED_GREY); no floor at the nose (the centre of the frame's
+    bottom NOSE_ROWS) only names the reason. When BLOCKED_TICKS of the last BLOCKED_WINDOW
+    FORWARD ticks are blocked (turns neither count nor reset; a wall-guard or recovery queue
+    running clears the count; not while homing) the agent backs up RECOVERY_BACK_TICKS ticks,
+    turns RECOVERY_TURN_DEG away from the side with less floor at the nose (left if equal) and
+    replans; only a repeat (an earlier recovery within navigator.BLOCK_TICKS ticks on the same
+    path edge or within RECOVERY_SAME_M) also keeps that edge out of the plans for
+    navigator.BLOCK_TICKS ticks. Each recovery is logged (``recovery``: its reason;
+    ``recovery_blocked_edge``) and counted (HUD, ``recoveries``); after
+    RECOVERY_CAP of them within RECOVERY_WINDOW ticks, a blocked streak only replans from
+    scratch (``recovery``: "capped");
   - the localiser's fallback motion and the turn rate are the medians of the run's own visual
     odometry steps per action, once there are 20;
   - homing, once the estimate is within --near-m of the goal (and from then on): the localiser
@@ -55,6 +67,7 @@ import math
 import queue
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -82,6 +95,24 @@ DEFAULT_TURN_DEG = 3.4375
 HOMING_TURN_TICKS = 3
 """Most ticks of a turn in place while homing."""
 GUARD_TICKS = 2
+BLOCKED_GREY = 2.0
+"""A FORWARD tick whose frame differs from the last by under this (mean absolute grey difference,
+localiser.grey_small images) is blocked. Hosted contacts measure 0.01-1.1 (the stall in
+results/runs/70594c50463a/20261207T183823 under 0.51), simulator contacts 1.1-2.2, a free tick
+approaching a wall 2.5-2.9; free FORWARD ticks have a 1st percentile of about 4.0 on the clean
+hosted runs (173710, 183710)."""
+NOSE_ROWS = 8
+NOSE_COLUMNS = 4
+"""The bottom rows and centre columns of the frame that show floor unless a wall is at the nose."""
+BLOCKED_TICKS = 3
+BLOCKED_WINDOW = 4
+"""A stall: BLOCKED_TICKS of the last BLOCKED_WINDOW FORWARD ticks blocked."""
+RECOVERY_BACK_TICKS = 3
+RECOVERY_TURN_DEG = 45.0
+RECOVERY_SAME_M = 0.3
+"""A recovery this close to an earlier one counts as a repeat."""
+RECOVERY_CAP = 5
+RECOVERY_WINDOW = 200
 VIEW_GATE_DEG = 30.0
 """Homing believes a goal view's yaw only within this of the estimate's."""
 ESTIMATE_ALIGN_DEG = 5.0
@@ -119,13 +150,18 @@ class Config:
     """Homing's distance tolerance, metres."""
     homing_max: int = 60
     """Homing decisions before the agent turns by the estimate alone and checks in."""
+    stall_recovery: bool = True
+    """Recover from a stall (--no-stall-recovery turns it off)."""
 
 
 def add_config_arguments(parser: argparse.ArgumentParser) -> None:
     """A flag per ``Config`` field (--lookahead-m for ``lookahead_m``), its default the field's."""
     for f in fields(Config):
         flag = "--" + f.name.replace("_", "-")
-        parser.add_argument(flag, type=type(f.default), default=f.default)
+        if f.default is True:
+            parser.add_argument("--no-" + flag[2:], dest=f.name, action="store_false")
+        else:
+            parser.add_argument(flag, type=type(f.default), default=f.default)
 
 
 def config_from(args: argparse.Namespace) -> Config:
@@ -252,6 +288,16 @@ class MapAgent(Agent):
         """Homing: "approach" (drive to the goal position) or "align" (turn to its yaw); None
         before homing."""
         self.guard_events = 0
+        self.tick = 0
+        self.blocked: deque[bool] = deque(maxlen=BLOCKED_WINDOW)
+        """Whether each of the last BLOCKED_WINDOW FORWARD ticks was blocked."""
+        self.recoveries: list[tuple[int, str, bool]] = []
+        """The stall recoveries: ``(tick, reason, whether it blocked the path's edge)``."""
+        self.recovery_places: list[tuple[int, tuple[float, float], tuple[int, int] | None]] = []
+        """Where each recovery was: its tick, estimated position and the path's edge ahead."""
+        self.recovered: str | None = None
+        self.recovery_blocked: bool | None = None
+        """The reason of the recovery made on this tick."""
         self.replan_pending = False
         self.guarded = False
         """The wall guard fired on this tick."""
@@ -323,6 +369,9 @@ class MapAgent(Agent):
             {
                 "returned_action": action.name,
                 "controller_mode": self.mode,
+                "recovery": self.recovered,
+                "recovery_blocked_edge": self.recovery_blocked,
+                "recoveries": len(self.recoveries),
                 "home_phase": self.phase if self.mode == "home" else None,
                 "replan": self.update.replan,
                 "checkin_reason": self.checkin_reason if action == Action.CHECKIN else None,
@@ -342,6 +391,7 @@ class MapAgent(Agent):
 
     def _act(self, obs: Observation) -> tuple[Action, int]:
         self.guarded = False
+        self.recovered = self.recovery_blocked = None
         self.view = None
         if self.navigator is None:
             estimate = self.localiser.step(obs.image, self.last)
@@ -350,8 +400,27 @@ class MapAgent(Agent):
             if self.replan_pending and not self.queue:
                 self.navigator.path, self.replan_pending = None, False
             self.update = self.navigator.update(obs.image, self.last)
+        self.tick += 1
+        reason = None
+        if self.mode == "guard" and self.queue:
+            self.blocked.clear()
+        elif self.last == "FORWARD":
+            reason = self._blocked(obs.image)
+            self.blocked.append(bool(reason))
         if obs.steps_left < LOW_STEPS:
             return self._checkin("low_steps")
+        if (
+            sum(self.blocked) >= BLOCKED_TICKS
+            and self.config.stall_recovery
+            and self.navigator is not None
+            and not self.homing
+        ):
+            if sum(t > self.tick - RECOVERY_WINDOW for t, *_ in self.recoveries) < RECOVERY_CAP:
+                return self._recover(obs.image, reason)
+            # too many lately: only replan from scratch (the blocked edges stay blocked)
+            self.recovered = "capped"
+            self.blocked.clear()
+            self.replan_pending, self.queue = True, []
         if self.navigator is None:
             self.mode = "search"
             return self._move("LEFT", obs)
@@ -371,6 +440,46 @@ class MapAgent(Agent):
             name = "BACKWARD"
         self.last = name
         return getattr(Action, name), 1
+
+    def _nose(self, image: np.ndarray) -> np.ndarray:
+        """The floor mask of the frame's bottom NOSE_ROWS rows, centred, 2 x NOSE_COLUMNS wide."""
+        c = image.shape[1] // 2
+        return self.localiser.floor(image[-NOSE_ROWS:, c - NOSE_COLUMNS : c + NOSE_COLUMNS])
+
+    def _blocked(self, image: np.ndarray) -> str | None:
+        """Why the FORWARD tick just made was blocked: its frame barely differs from the last
+        (BLOCKED_GREY), and "no_floor" if also no floor shows at the nose (a wall right there),
+        else "no_motion". A wall in view alone is not a block: the robot may be moving."""
+        if self.last != "FORWARD" or self.localiser.grey_diff >= BLOCKED_GREY:
+            return None
+        return "no_motion" if self._nose(image).any() else "no_floor"
+
+    def _recover(self, image: np.ndarray, reason: str) -> tuple[Action, int]:
+        """The stall's answer: back up, turn away from the nearer wall, and replan. The path's
+        edge ahead is kept out of the plans only when this is a repeat: an earlier recovery
+        within BLOCK_TICKS ticks was on that edge or within RECOVERY_SAME_M of here."""
+        pose = self.update.estimate[:3]
+        edge = self.navigator.edge(pose)
+        repeat = any(
+            self.tick - t <= navigator_module.BLOCK_TICKS
+            and (edge is not None and edge == earlier or math.dist(pose[:2], xy) <= RECOVERY_SAME_M)
+            for t, xy, earlier in self.recovery_places
+        )
+        if repeat:
+            self.navigator.block(pose)
+        self.recovery_places.append((self.tick, tuple(pose[:2]), edge))
+        self.recoveries.append((self.tick, reason, repeat))
+        self.recovered, self.recovery_blocked = reason, repeat
+        self.blocked.clear()
+        nose = self._nose(image)
+        half = nose.shape[1] // 2
+        left, right = nose[:, :half].mean(), nose[:, half:].mean()
+        name = "RIGHT" if left < right else "LEFT"  # less floor: the nearer wall; away from it
+        turns = max(1, round(RECOVERY_TURN_DEG / (self.localiser.turn_rate() or self.turn_rate)))
+        self.mode, self.replan_pending = "guard", True
+        self.queue = ["BACKWARD"] * (RECOVERY_BACK_TICKS - 1) + [name] * turns
+        self.last = "BACKWARD"
+        return Action.BACKWARD, 1
 
     def _checkin(self, reason: str) -> tuple[Action, int]:
         self.checkin_reason, self.last, self.queue = reason, None, []
@@ -503,6 +612,7 @@ class MapAgent(Agent):
             f"sigma {e.sigma_m:.2f} m{'  LOST' if e.lost else ''}",
             f"path left {left:.2f} m",
             f"mode {self.mode}",
+            f"stall recoveries {len(self.recoveries)}",
         ]
 
 

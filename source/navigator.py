@@ -17,6 +17,8 @@ REPLAN_M = 0.15
 JUMP_M = 0.1
 """Replan when a fix moves the estimate this far."""
 REPLAN_EVERY = 200
+BLOCK_TICKS = 300
+"""Ticks a blocked path edge stays out of the plans."""
 LOOKAHEAD_M = 0.1
 """The default ``lookahead_m``."""
 
@@ -47,6 +49,26 @@ class Navigator:
         self.lookahead_m = lookahead_m
         self.path: Path | None = None
         self.since_plan = 0
+        self.ticks = 0
+        self.blocked: dict[tuple[int, int], int] = {}
+        """Path edges (node id pairs) to avoid, by the tick they stop being avoided."""
+
+    def edge(self, pose: Pose) -> tuple[int, int] | None:
+        """The path's edge ahead of ``pose`` as a sorted node pair (None: under two nodes)."""
+        path = self.path
+        if path is None or len(path.nodes) < 2:
+            return None
+        passed = int(np.searchsorted(path.arc, path.cross_track(pose)[1], side="right")) - 1
+        k = min(max(passed, 1), len(path.nodes) - 1)
+        return (min(path.nodes[k - 1], path.nodes[k]), max(path.nodes[k - 1], path.nodes[k]))
+
+    def block(self, pose: Pose, ticks: int = BLOCK_TICKS) -> tuple[int, int] | None:
+        """Keep the path's edge ahead of ``pose`` out of the plans for ``ticks`` ticks, and return
+        it (None: the path has under two nodes)."""
+        edge = self.edge(pose)
+        if edge is not None:
+            self.blocked[edge] = self.ticks + ticks
+        return edge
 
     def update(
         self, frame: np.ndarray, action: str | None, estimate: Estimate | None = None
@@ -57,6 +79,7 @@ class Navigator:
             estimate = self.localiser.step(frame, action)
         pose = estimate[:3]
         self.since_plan += 1
+        self.ticks += 1
         reason = None
         if self.path is None:
             reason = "initial"
@@ -67,7 +90,9 @@ class Navigator:
         elif self.since_plan >= self.replan_every:
             reason = "periodic"
         if reason is not None:
-            planned = self.planner.plan(pose, self.goal)
+            avoid = [edge for edge, until in self.blocked.items() if until > self.ticks]
+            planned = self.planner.plan(pose, self.goal, avoid) if avoid else None
+            planned = planned or self.planner.plan(pose, self.goal)
             if planned is None:
                 reason = None
             else:
