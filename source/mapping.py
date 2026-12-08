@@ -4,7 +4,8 @@ No true poses, no simulator.
 
 1. Odometry. Per tick, geometry.visual_odometry between consecutive frames (SIFT matches on
    the walls, ranged by the floor-wall boundary, a RANSAC rigid fit). Where it fails, or gives
-   more than MAX_STEP_M / MAX_STEP_DEG, the action's calibrate_motion mean stands in. The
+   more than the gates (step_gates: MAX_STEP_M / MAX_STEP_DEG at least, scaled to the frame
+   spacing the data was recorded at), the action's calibrate_motion mean stands in. The
    integrated yaw is snapped to manhattan_yaw (the nearest axis-aligned yaw) when that is confident.
    Every route starts at the spawn, (0, 0, 0) for route 0; the others take route 0's position
    and the yaw of the SIFT match of their first frame to route 0's first START_FRAMES. The
@@ -85,7 +86,20 @@ MAX_STEP_M, MAX_STEP_DEG = 0.1, 45.0
 degrees, or, against a wall, turns the robot ten degrees without moving it, so the action's
 mean cannot gate it. At capture_every 3 a wall slide turns it 21-30 degrees between frames: a
 gate below that rejects valid steps, the yaw drifts and the snap then locks onto the
-wrong axis."""
+wrong axis. These are the gates' floors, and the plausible() default: step_gates scales them up
+for data recorded at more ticks per frame."""
+TICK_M = 0.03
+"""What a FORWARD tick drives, metres."""
+GATE_FORWARD_STEPS = 2.5
+"""The step gate in median FORWARD steps: MAX_STEP_M is at least this many."""
+GATE_DEG_PER_K = 12.0
+"""Degrees of the yaw gate per k (ticks per frame): a wall slide turns a frame ~12 degrees per
+tick it spans, more than a plain turn's 3.4."""
+LOOSE_STEP_M, LOOSE_STEP_DEG = 0.5, 90.0
+"""The gate of the FORWARD steps k is measured from: loose, so that the median is not cut by the
+gate it sets."""
+K_SAMPLES = 300
+"""FORWARD frames, spread over the routes, that k is measured from."""
 START_FRAMES = 60
 """Route 0's frames a later route's first frame is matched against, for its start yaw."""
 START_MIN_INLIERS = 15
@@ -184,6 +198,8 @@ class MapResult:
     """Per route, the ``(frames, 3)`` odometry poses (every frame, before the graph)."""
     codebook: np.ndarray | None = None
     """The VLAD codebook's ``(clusters, 128)`` centres, when the graph variant was built."""
+    gates: tuple[float, float, float] = (1.0, 0.1, 45.0)
+    """``(k, max_step_m, max_step_deg)``: what step_gates derived from the data."""
 
     def save(self, directory: Path, prefix: str) -> None:
         """Each variant's occupancy grid to ``<directory>/<prefix>_<variant>.npz``."""
@@ -267,10 +283,12 @@ def odometry(
     floor: FloorMask,
     motion: dict[str, dict],
     *,
+    gates: tuple[float, float] = (MAX_STEP_M, MAX_STEP_DEG),
     progress: str = "",
 ) -> Tracked:
-    """Dead reckoning along ``route`` from ``start``: visual odometry per tick, the action's
-    mean motion where it fails, and the yaw snapped to the maze's axes."""
+    """Dead reckoning along ``route`` from ``start``: visual odometry per tick (within the
+    ``gates``, metres and degrees), the action's mean motion where it fails, and the yaw snapped
+    to the maze's axes."""
     sift = cv2.SIFT_create()
     rng = np.random.default_rng(0)
     counts = {"visual": 0, "fallback": 0, "snapped": 0}
@@ -285,7 +303,7 @@ def odometry(
             action = route.actions[i]
             expected = motion.get(action) if action else None
             step = visual_odometry(previous, view, rng)
-            if step is not None and not plausible(step):
+            if step is not None and not plausible(step, *gates):
                 step = None
             if step is None:
                 counts["fallback"] += 1
@@ -303,9 +321,44 @@ def odometry(
     return Tracked(poses, nodes, counts)
 
 
-def plausible(step: Pose) -> bool:
-    """Whether a visual odometry ``step`` is within MAX_STEP_M and MAX_STEP_DEG."""
-    return math.hypot(step[0], step[1]) <= MAX_STEP_M and abs(step[2]) <= math.radians(MAX_STEP_DEG)
+def plausible(step: Pose, max_m: float = MAX_STEP_M, max_deg: float = MAX_STEP_DEG) -> bool:
+    """Whether a visual odometry ``step`` is within ``max_m`` and ``max_deg``."""
+    return math.hypot(step[0], step[1]) <= max_m and abs(step[2]) <= math.radians(max_deg)
+
+
+def step_gates(routes: list[Route], camera: Camera, floor: FloorMask) -> tuple[float, float, float]:
+    """``(k, max_step_m, max_step_deg)`` for the data: k is the median FORWARD visual odometry
+    step (within LOOSE_STEP_M / _DEG, over K_SAMPLES FORWARD frames spread over the routes) in
+    FORWARD ticks, TICK_M; the gates are GATE_FORWARD_STEPS of those steps and GATE_DEG_PER_K
+    degrees per k, never below MAX_STEP_M / MAX_STEP_DEG. k is 1 without a FORWARD step."""
+    frames = [
+        (r, i)
+        for r, route in enumerate(routes)
+        for i in range(1, len(route.frames))
+        if route.actions[i] == "FORWARD"
+    ]
+    picked = (
+        [frames[j] for j in np.unique(np.linspace(0, len(frames) - 1, K_SAMPLES).astype(int))]
+        if frames
+        else []
+    )
+    sift = cv2.SIFT_create()
+    rng = np.random.default_rng(0)
+    lengths = []
+    for r, i in picked:
+        step = visual_odometry(
+            wall_view(routes[r].frames[i - 1], camera, floor, sift),
+            wall_view(routes[r].frames[i], camera, floor, sift),
+            rng,
+        )
+        if step is not None and plausible(step, LOOSE_STEP_M, LOOSE_STEP_DEG):
+            lengths.append(math.hypot(step[0], step[1]))
+    k = float(np.median(lengths)) / TICK_M if lengths else 1.0
+    return (
+        k,
+        max(MAX_STEP_M, GATE_FORWARD_STEPS * k * TICK_M),
+        max(MAX_STEP_DEG, GATE_DEG_PER_K * k),
+    )
 
 
 def start_yaw(first: WallView, reference: list[tuple[WallView, float]], cx: float, fx: float):
@@ -615,6 +668,13 @@ def build(
 
     with timer.stage("calibration"):
         motion = calibrate(routes, camera, floor)
+    with timer.stage("gates"):
+        gates = step_gates(routes, camera, floor)
+    print(
+        f"odometry gates: k {gates[0]:.2f} ticks per frame, step {gates[1]:.3f} m, "
+        f"yaw {gates[2]:.1f} degrees",
+        flush=True,
+    )
 
     tracked: list[Tracked] = []
     starts: list[Pose] = []
@@ -634,10 +694,13 @@ def build(
                     yaw = snap(yaw, yaw_m)
             starts.append((0.0, 0.0, yaw))
             tracked.append(
-                odometry(route, starts[-1], camera, floor, motion, progress=f"route {r}")
+                odometry(
+                    route, starts[-1], camera, floor, motion, gates=gates[1:], progress=f"route {r}"
+                )
             )
 
     result = MapResult({}, [], 0)
+    result.gates = gates
     result.counts = {k: sum(t.counts[k] for t in tracked) for k in tracked[0].counts}
     result.dead_reckoned = [t.poses for t in tracked]
     if "odom" in variants:

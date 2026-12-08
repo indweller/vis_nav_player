@@ -78,6 +78,12 @@ MAP: Settings = {
         "GRID_MAX_RANGE",
         "MAX_STEP_M",
         "MAX_STEP_DEG",
+        "TICK_M",
+        "GATE_FORWARD_STEPS",
+        "GATE_DEG_PER_K",
+        "LOOSE_STEP_M",
+        "LOOSE_STEP_DEG",
+        "K_SAMPLES",
         "START_FRAMES",
         "START_MIN_INLIERS",
         "CODEBOOK_DESCRIPTORS",
@@ -93,10 +99,17 @@ MAP: Settings = {
 }
 
 
-def fingerprint(settings: Settings, floor: geometry.FloorMask | None = None) -> str:
-    """A hash of the current values of ``settings`` and of ``floor``'s table."""
+def fingerprint(
+    settings: Settings,
+    floor: geometry.FloorMask | None = None,
+    derived: tuple[float, ...] | None = None,
+) -> str:
+    """A hash of the current values of ``settings``, of ``floor``'s table and of ``derived``,
+    what was worked out from the data (mapping's k and odometry gates)."""
     values = [(m.__name__, n, getattr(m, n)) for m, names in settings.items() for n in names]
     digest = hashlib.sha256(repr(values).encode())
+    if derived is not None:
+        digest.update(repr([round(float(v), 6) for v in derived]).encode())
     if floor is not None:
         digest.update(np.ascontiguousarray(floor.table).tobytes())
     return digest.hexdigest()[:16]
