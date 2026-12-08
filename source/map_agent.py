@@ -22,15 +22,17 @@ the localiser sees every frame:
     odometry steps per action, once there are 20;
   - homing, once the estimate is within --near-m of the goal (and from then on): the localiser
     tries a fix every tick against the mapped frames within 0.5 m of the goal (its SIFT and layout
-    checks). The target is the goal pose. The turn is the estimate's yaw error (against the goal's
-    from find_goal). The frame is also matched against the four goal views by SIFT (servo.py,
-    at least 15 inliers, within 30 degrees of the estimate's yaw; the views match only within
-    about 0.1 m of the goal), and the match (kept in ``view``) changes one thing: turn until the
-    yaw error is under --align-deg with a match, under 5 degrees without. Then, if the estimate
-    is over --offset-m from the goal, step toward it, a tick at a time (along the heading if it is
-    off that way only; else turn to it and drive, aligning again once there); CHECKIN when
-    aligned and within --offset-m. After --homing-max homing decisions the agent turns by the
-    estimate alone to under 5 degrees and then checks in, wherever it is.
+    checks). Two phases, logged per tick as ``home_phase``:
+      approach: drive to the goal position, a tick at a time (FORWARD, BACKWARD, or turn toward
+        it), until the estimate is within --offset-m of it;
+      align: turn to the goal's yaw (from find_goal) and CHECKIN. The frame is also matched
+        against the four goal views by SIFT (servo.py, at least 15 inliers, within 30 degrees of
+        the estimate's yaw; the views match only within about 0.1 m of the goal), and the match
+        (kept in ``view``) changes one thing: the yaw error must be under --align-deg with a
+        match, under 5 degrees without. If the estimate drifts over 2 x --offset-m from the goal
+        meanwhile, the agent approaches again.
+    After --homing-max homing decisions the agent turns by the estimate alone to under 5 degrees
+    and then checks in, wherever it is.
   - CHECKIN when fewer than 5 steps are left (the only check-in before alignment).
   - At check-in the homing outcome and the heading error (the estimate's, against the goal's yaw)
     are printed.
@@ -111,7 +113,7 @@ class Config:
     """The wall guard's range: metres to the wall in the centre column."""
     near_m: float = 0.15
     """Metres from the goal at which homing starts."""
-    align_deg: float = 8.0
+    align_deg: float = 5.0
     """Homing's yaw tolerance, degrees, when a goal view matches (else ESTIMATE_ALIGN_DEG)."""
     offset_m: float = 0.05
     """Homing's distance tolerance, metres."""
@@ -224,11 +226,9 @@ class MapAgent(Agent):
             self.store, link_m=self.config.link_m, cache_path=self.root / LINKS_NAME
         )
         self.timings["planner"] = time.perf_counter() - t
-        turns = [
-            abs(math.degrees(self.motion[a]["dyaw"])) for a in ("LEFT", "RIGHT") if a in self.motion
-        ]
-        self.turn_rate = float(np.mean(turns)) if turns else DEFAULT_TURN_DEG
-        """Degrees one LEFT or RIGHT tick turns, from the exploration data."""
+        self.turn_rate = DEFAULT_TURN_DEG
+        """Degrees one LEFT or RIGHT tick turns, until the localiser has its own medians. Not the
+        exploration's calibrated turn, which is per captured frame."""
         self.reset()
 
     def reset(self) -> None:
@@ -248,8 +248,9 @@ class MapAgent(Agent):
         """Homing: --homing-max decisions made; turning by the estimate to check in."""
         self.heading_error: float | None = None
         """Degrees to turn left to the goal's yaw, by the estimate, at check-in."""
-        self.approaching = False
-        """Homing: driving to the goal sideways-on, not holding the alignment."""
+        self.phase: str | None = None
+        """Homing: "approach" (drive to the goal position) or "align" (turn to its yaw); None
+        before homing."""
         self.guard_events = 0
         self.replan_pending = False
         self.guarded = False
@@ -322,6 +323,7 @@ class MapAgent(Agent):
             {
                 "returned_action": action.name,
                 "controller_mode": self.mode,
+                "home_phase": self.phase if self.mode == "home" else None,
                 "replan": self.update.replan,
                 "checkin_reason": self.checkin_reason if action == Action.CHECKIN else None,
                 "estimated_pose_xyyaw_rad": [e.x, e.y, e.yaw],
@@ -401,7 +403,7 @@ class MapAgent(Agent):
         estimate = self.update.estimate
         gx, gy, _ = self.goal
         if not self.homing and math.hypot(estimate.x - gx, estimate.y - gy) <= self.config.near_m:
-            self.homing = True
+            self.homing, self.phase = True, "approach"
             self.localiser.focus = (gx, gy)
         if self.homing:
             return "home", self._home(obs)
@@ -429,31 +431,27 @@ class MapAgent(Agent):
         if self.homing_steps > self.config.homing_max:
             self.timed_out = True
         if self.timed_out:
+            self.phase = "align"
             yaw = math.degrees(wrap(self.goal[2] - self.update.estimate.yaw))
             if abs(yaw) < ESTIMATE_ALIGN_DEG:
                 self.checkin_reason = "homing_max"
                 return ["CHECKIN"]
             return self._turn(yaw)
+        x, y = between(self.update.estimate[:3], self.goal)[:2]
+        distance = math.hypot(x, y)
+        offset_m = self.config.offset_m
+        if self.phase == "approach" and distance <= offset_m:
+            self.phase = "align"
+        elif self.phase == "align" and distance > 2 * offset_m:
+            self.phase = "approach"
+        if self.phase == "approach":
+            return self._approach(x, y)
         self._yaw_to_view0(obs.image)  # sets ``view``; the turn is by the estimate regardless
         yaw = math.degrees(wrap(self.goal[2] - self.update.estimate.yaw))
         # Without a view the estimate alone aligns, to ESTIMATE_ALIGN_DEG.
         align_deg = self.config.align_deg if self.view else ESTIMATE_ALIGN_DEG
-        x, y = between(self.update.estimate[:3], self.goal)[:2]
-        distance = math.hypot(x, y)
-        offset_m = self.config.offset_m
-        if self.approaching:
-            if distance > offset_m:
-                return self._approach(x, y)
-            self.approaching = False
         if abs(yaw) >= align_deg:
             return self._turn(yaw)
-        if distance > offset_m:
-            if abs(y) <= offset_m / 2:
-                # Off along the heading only: keep the alignment and drive it out.
-                return ["FORWARD" if x > 0 else "BACKWARD"]
-            # Off to the side: turn and drive, and align again once there.
-            self.approaching = True
-            return self._approach(x, y)
         self.checkin_reason = "homed"
         return ["CHECKIN"]
 
