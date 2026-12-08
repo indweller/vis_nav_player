@@ -42,7 +42,15 @@ uv run pytest -q && uv run ruff check . && uv run ruff format --check .
 ```
 
 `map_agent.py`'s tuning parameters are its `Config` (`--lookahead-m`, `--turn-tol`, `--max-turn-ticks`,
-`--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`).
+`--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`, `--no-stall-recovery`).
+Stall recovery (on by default; `--no-stall-recovery` turns it off): a FORWARD tick is blocked when its
+frame barely differs from the last (`localiser.grey_diff` < 2.0). When 3 of the last 4 FORWARD ticks are
+blocked (not while homing, and not while a wall-guard or recovery move is running) the agent backs up 3
+ticks, turns 45° away from the side with less floor at the nose of the frame and replans. Only a repeat
+(an earlier recovery in the last 300 ticks on the same path edge or within 0.3 m) also keeps that edge out
+of the plans for 300 ticks. After 5 recoveries in 200 ticks it only replans. Each
+recovery is in the run log (`recovery`, `recovery_blocked_edge`) and the HUD.
+
 It caches the frozen map (`map_graph.npz`), the motion calibration (`motion.json`) and the planner's
 links (`links.npz`) in the data directory. Each cache keeps a fingerprint of the settings it was made
 with and warns when it is stale; `--rebuild` makes all three again.
@@ -51,13 +59,13 @@ with and warns when it is stale; `--rebuild` makes all three again.
 
 | Path | What it does |
 |---|---|
-| `source/map_agent.py` | `MapAgent`: frozen map + `PlaceGraph` + localiser + navigator; drives toward a waypoint 0.15 m along the path (FORWARD under 12° off, else turns), backs off a wall, homes in near the goal (turning by the estimate; a goal-view match widens the tolerance from 5° to 8°), and checks in. |
+| `source/map_agent.py` | `MapAgent`: frozen map + `PlaceGraph` + localiser + navigator; drives toward a waypoint 0.15 m along the path (FORWARD under 12° off, else turns), backs off a wall, recovers from a stall (below), homes in near the goal (turning by the estimate; a goal-view match widens the tolerance from 5° to 8°), and checks in. |
 | `source/geometry.py` | Single-image geometry and poses. A floor mask gives per-column wall ranges and wall points; Manhattan yaw (heading mod 90°); visual odometry (SIFT wall points + rigid RANSAC); VLAD vectors; occupancy map; scan matching; motion calibration; `Pose`, `wrap`, `compose`, `between`. |
 | `source/mapping.py` | Pose-free map from exploration data: visual odometry + Manhattan snap → VLAD/SIFT loop closures → pose graph (robust least squares) → occupancy grid. No poses or simulator used. |
 | `source/frozen_map.py` | Caches a `mapping.build` result in `map_graph.npz` (every frame's pose, grid, VLAD) plus lazily filled SIFT sidecars. |
 | `source/goal.py` | `find_goal`: for each of the 4 views, VLAD top-20 → rerank by SIFT inliers → relative pose → goal pose and heading (−90°·k for view k). |
 | `source/planner.py` | `PlaceGraph` over every 5th mapped frame: route edges plus links within `link_m` (0.25 m) kept only if they cross no occupied grid cell and share ≥ 15 SIFT inliers (cached in `links.npz`); metric + turn cost; Dijkstra `plan`; `Path.cross_track`. |
-| `source/localiser.py` | Online pose on the frozen map: visual odometry + Manhattan snap (the run's own median motion, else the calibration, where VO fails), VLAD/SIFT fixes blended by sigma. A fix beyond max(0.3 m, 3 sigma) is held until the next fix agrees (0.1 m / 5°); global search when lost uses the same confirmation. |
+| `source/localiser.py` | Online pose on the frozen map: visual odometry + Manhattan snap (the run's own median motion, else the calibration, where VO fails), VLAD/SIFT fixes blended by sigma. A fix beyond max(0.3 m, 3 sigma) is held until the next fix agrees, in the map frame (0.1 m / 7°); global search when lost uses the same confirmation. |
 | `source/navigator.py` | Localise, replan (no path, cross-track, fix jump, periodic), next waypoint. |
 | `source/caches.py` | The settings fingerprints of the three caches. |
 | `source/servo.py` | SIFT yaw offset between two views (bearing-based). |
@@ -98,8 +106,10 @@ a frame every tick and `student_files=False`, so `poses.json` gives ground truth
 
 ## Results so far
 
-- **Map agent, midterm-like maze (seed 10, 31×31, 3 routes):** 10 of 10 goals, 90 points, 5,993
+- **Map agent, midterm-like maze (seed 10, 31×31, 3 routes):** 10 of 10 goals, 89 points, 5,857
   steps (the regression baseline).
+- **Map agent, dev and practice challenges:** dev 10/10 (683 steps, SPL 1.00),
+  practice 41×41 10/10 (671 steps), practice 51×51 8/10 (995 steps, SPL 0.83).
 - **VLAD agent (archived):** 0 successes. Descriptors are fine (AUC 0.85–0.89). Single-frame
   localisation jumps around, and open-loop replay of recorded actions drifts.
 - **Geometry:** Manhattan yaw is accurate to about 1°, even at 0.4 m offset. Free-space ranges are
