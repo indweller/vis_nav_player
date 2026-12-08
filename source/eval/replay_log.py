@@ -18,7 +18,7 @@ results/eval/replay/<name>/ (summary.md, ticks.csv, replay.png):
 3. Contacts: FORWARD ticks whose next frame is identical or near-identical
    (localiser.grey_difference under --contact-diff).
 4. Path: the logged estimated path length and step count against the current planner's
-   spawn-to-goal plan (metres; steps estimated from the calibrated motion).
+   spawn-to-goal plan (metres; steps estimated from the per-tick motion, STEP_M and TURN_DEG).
 """
 
 from __future__ import annotations
@@ -52,6 +52,10 @@ DATA = "da90a443e215"
 CONTACT_DIFF = 2.0
 """Mean absolute grey difference (localiser.grey_small) under which frames are near-identical."""
 MOVES = geometry.MOTION_ACTIONS
+STEP_M = 0.03
+"""Metres one FORWARD tick moves (the exploration's calibrated motion is per captured frame)."""
+TURN_DEG = map_agent.DEFAULT_TURN_DEG
+"""Degrees one LEFT or RIGHT tick turns."""
 ONLINE_ACTIONS = ("FORWARD", "LEFT", "RIGHT", "BACKWARD")
 
 
@@ -131,12 +135,12 @@ def contacts(rows, threshold: float) -> list[int]:
     ]
 
 
-def steps_for(path, motion: dict, turn_deg: float) -> tuple[int, int, int]:
+def steps_for(path) -> tuple[int, int, int]:
     """(FORWARD ticks, turn ticks, total) a MapAgent-like driver takes along ``path``, simulated
     without noise (map_agent.Config's defaults): heading toward the point lookahead_m ahead on the
     path, a turn of up to max_turn_ticks ticks when the error is over turn_tol, else
     forward_ticks FORWARD ticks; then the turn to the goal's yaw."""
-    step = abs(motion["FORWARD"]["dx"])
+    step, turn_deg = STEP_M, TURN_DEG
     pose = [float(v) for v in path.waypoints[0]]
     forward = turns = progress = 0.0
     for _ in range(20000):
@@ -246,7 +250,6 @@ def main(argv: list[str] | None = None) -> None:
     for name, target in (("plain", goal), ("logged goal", logged_goal)):
         if target is not None:
             plans[name] = planner.plan(spawn, target)
-    turn_deg = float(np.mean([abs(math.degrees(motion[a]["dyaw"])) for a in ("LEFT", "RIGHT")]))
     xy = np.array([r["logged_x"] for r in rows]), np.array([r["logged_y"] for r in rows])
     logged_len = float(np.hypot(np.diff(xy[0]), np.diff(xy[1])).sum())
     replay_len = float(
@@ -377,10 +380,10 @@ def main(argv: list[str] | None = None) -> None:
         if p is None:
             lines.append(f"- Plan ({name}): none")
             continue
-        f_, t_, n_ = steps_for(p, motion, turn_deg)
+        f_, t_, n_ = steps_for(p)
         lines.append(
             f"- Plan ({name}): {p.length:.2f} m, about {n_} steps "
-            f"({f_} FORWARD + {t_} turn ticks at {turn_deg:.2f} deg, simulated with the agent's "
+            f"({f_} FORWARD + {t_} turn ticks at {TURN_DEG:.2f} deg, simulated with the agent's "
             f"steering rule, no noise)."
         )
     lines += [
