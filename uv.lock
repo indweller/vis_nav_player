@@ -1892,6 +1892,19 @@ wheels = [
 ]
 
 [[package]]
+name = "orbslam3-py"
+version = "0.1.0"
+source = { directory = "third_party/orbslam3_py" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "numpy", specifier = ">=1.24" }]
+
+[[package]]
 name = "packaging"
 version = "26.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2953,6 +2966,9 @@ dev = [
 local = [
     { name = "vis-nav-sim" },
 ]
+orbslam-py = [
+    { name = "orbslam3-py" },
+]
 rl = [
     { name = "gymnasium" },
     { name = "skrl", extra = ["torch"] },
@@ -2993,6 +3009,7 @@ dev = [
     { name = "ruff", specifier = ">=0.6" },
 ]
 local = [{ name = "vis-nav-sim", specifier = ">=0.1.0", index = "https://visual-navigation-challenge.ai4ce.dev/sdk/simple/" }]
+orbslam-py = [{ name = "orbslam3-py", directory = "third_party/orbslam3_py" }]
 rl = [
     { name = "gymnasium", specifier = ">=1.0" },
     { name = "skrl", extras = ["torch"], specifier = ">=2.1" },

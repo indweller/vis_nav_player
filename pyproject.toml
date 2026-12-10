@@ -48,6 +48,9 @@ explicit = true
 [tool.uv.sources]
 vis-nav-sdk = { index = "vis-nav" }
 vis-nav-sim = { index = "vis-nav" }
+# Patched ORB-SLAM3 + bindings (vendored; needs Eigen3, OpenCV 4, Boost to build):
+#   uv sync --group orbslam-py
+orbslam3-py = { path = "third_party/orbslam3_py" }
 torch = [
   { index = "pytorch-cpu", group = "rl-cpu" },
   { index = "pytorch-cu128", group = "rl-cuda", marker = "sys_platform != 'darwin'" },
@@ -67,6 +70,7 @@ dev = [
     "ruff>=0.6",
 ]
 local = ["vis-nav-sim>=0.1.0"]
+orbslam-py = ["orbslam3-py"]
 rl = [{ include-group = "local" }, "gymnasium>=1.0", "skrl[torch]>=2.1"]
 rl-cpu = [{ include-group = "rl" }, "torch>=2.4"]
 rl-cuda = [{ include-group = "rl" }, "torch>=2.4"]
@@ -90,8 +94,8 @@ markers = ["slow: minutes long; runs only with --slow"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
-# Archived code, kept as it was (source/legacy/README.md).
-extend-exclude = ["source/legacy"]
+# Archived code, kept as it was (source/legacy/README.md), and the vendored ORB-SLAM3.
+extend-exclude = ["source/legacy", "third_party"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

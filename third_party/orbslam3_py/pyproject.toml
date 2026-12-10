@@ -1,0 +1,15 @@
+[project]
+name = "orbslam3-py"
+version = "0.1.0"
+description = "ORB-SLAM3 v1.0 with multi-map relocalisation patches and pybind11 bindings (monocular)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+cmake.build-type = "Release"
+wheel.packages = []
+sdist.include = ["ORB_SLAM3", "stubs", "bindings", "CMakeLists.txt"]

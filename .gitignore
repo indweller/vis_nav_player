@@ -20,3 +20,5 @@ vis_nav_player.log
 .pytest_cache/
 
 results/
+# ORB-SLAM3 vocabulary (downloaded)
+/source/orbslam_nav/vocab/
