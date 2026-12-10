@@ -7,6 +7,20 @@ arrived. Runs are scored on distance to the goal (≤ 0.2 m), heading (≤ 30°)
 
 Course tutorial: <https://visual-navigation-challenge.ai4ce.dev/>
 
+## Recovery C checkpoint
+
+This branch records Geometry Variant C plus the tested **offline-only** progress-recovery
+experiment. It is not a hosted-ready controller. The recovery hosted launcher is disabled:
+stale observations and wall-guard interruptions can cause the existing bounded recovery counter
+to exhaust incorrectly. Do not bypass that guard or use this snapshot for a hosted challenge.
+
+The matched local 41×41 suite reached 11 of 12 check-ins and preserved all eight original
+Geometry Variant C successful trajectories and scores; seed 102/goal 2 still failed because
+false relocalization remains unresolved. This recovery implementation has not been evaluated
+on a hosted development run. The later recovery-coordination and B2 experiments are excluded.
+See [Recovery C provenance and local assets](docs/RECOVERY_C_CHECKPOINT.md) for the exact
+source baseline, validation, asset requirements and limitations.
+
 ## Status
 
 | Part | State |
@@ -33,10 +47,12 @@ their modules import each other by name (`import geometry`, `from common import 
 
 Copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`. Every agent also takes
 `--challenge`, `--api-key`, or `--local <seed>` to run on the local simulator (no attempt spent).
+For this checkpoint, the recovery `MapAgent` refuses construction unless
+`VIS_NAV_OFFLINE_EXPERIMENT=1`; that opt-in is for offline work only.
 
 ```bash
-uv run source/map_agent.py --local 7                          # the agent
-uv run source/map_agent.py --test-local --data data/<id>      # build or load the caches, find the goal; no session
+VIS_NAV_OFFLINE_EXPERIMENT=1 uv run source/map_agent.py --local 7
+VIS_NAV_OFFLINE_EXPERIMENT=1 uv run source/map_agent.py --test-local --data data/<id>
 uv run source/keyboard_agent.py --local 7                     # drive by hand
 uv run pytest -q && uv run ruff check . && uv run ruff format --check .
 ```
@@ -44,8 +60,9 @@ uv run pytest -q && uv run ruff check . && uv run ruff format --check .
 `map_agent.py`'s tuning parameters are its `Config` (`--lookahead-m`, `--turn-tol`, `--max-turn-ticks`,
 `--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`).
 It caches the frozen map (`map_graph.npz`), the motion calibration (`motion.json`) and the planner's
-links (`links.npz`) in the data directory. Each cache keeps a fingerprint of the settings it was made
-with and warns when it is stale; `--rebuild` makes all three again.
+links (`links.npz`) in the data directory. Motion and visual caches keep their fingerprints;
+the adaptive frozen-map cache is rejected if its bounds, origin, dimensions, or resolution are
+incompatible. `--rebuild` makes caches again and should not be used on preserved assets.
 
 ## Layout
 

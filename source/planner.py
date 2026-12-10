@@ -95,17 +95,26 @@ def bresenham(r0: int, c0: int, r1: int, c1: int):
             r += sr
 
 
-def crosses_occupied(grid, a: np.ndarray, b: np.ndarray) -> bool:
+def crosses_occupied(grid, a: np.ndarray, b: np.ndarray, *, outside_occupied: bool = False) -> bool:
     """Whether the segment ``a`` to ``b`` (map points) passes an occupied cell of ``grid``
     (an OccupancyMap; cells off the grid count as free)."""
     occupied = grid.occupied()
+    if outside_occupied:
+        ends = np.stack((a, b))
+        high = grid.origin + np.array(occupied.shape[::-1]) * grid.res
+        if not np.isfinite(ends).all() or (ends < grid.origin).any() or (ends >= high).any():
+            return True
     (r0, r1), (c0, c1) = (
         (int(v) for v in np.floor((np.array([a, b])[:, i] - grid.origin[i]) / grid.res))
         for i in (1, 0)
     )
     size = occupied.shape[0]
+    # Bresenham's tie-breaking can visit different cells in reverse. A shortcut is
+    # undirected, so retain it only if both rasterizations avoid occupied cells.
     return any(
-        0 <= r < size and 0 <= c < size and occupied[r, c] for r, c in bresenham(r0, c0, r1, c1)
+        0 <= r < size and 0 <= c < size and occupied[r, c]
+        for ends in ((r0, c0, r1, c1), (r1, c1, r0, c0))
+        for r, c in bresenham(*ends)
     )
 
 
@@ -128,6 +137,7 @@ class PlaceGraph:
         filter_walls: bool = True,
         min_inliers: int = LINK_INLIERS,
         cache_path: FilePath | None = None,
+        outside_occupied: bool = False,
     ) -> None:
         self.turn_cost, self.connect_m = turn_cost, connect_m
         poses, route, frame, row = [], [], [], []
@@ -157,7 +167,12 @@ class PlaceGraph:
         links = candidates
         if filter_walls:
             keep = [
-                not crosses_occupied(frozen_map.grid, self.poses[a, :2], self.poses[b, :2])
+                not crosses_occupied(
+                    frozen_map.grid,
+                    self.poses[a, :2],
+                    self.poses[b, :2],
+                    outside_occupied=outside_occupied,
+                )
                 for a, b in links
             ]
             links = links[np.array(keep, bool)]

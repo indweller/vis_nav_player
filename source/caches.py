@@ -3,8 +3,8 @@ What a data folder's caches were made with, so that a stale one is noticed.
 
 ``map_graph.npz`` (frozen_map), ``motion.json`` (map_agent.load_motion) and ``links.npz``
 (planner.PlaceGraph) each keep a fingerprint: a hash of the constants listed here for it and, for
-the first two, of the floor mask's table. Loading a cache compares its fingerprint with the current
-code's and warns, once per file, when it differs or is missing; the cache is used either way.
+the first two, of the floor mask's table. Frozen maps also validate their adaptive bounds and reject
+incompatible caches. Motion and link caches warn when stale and are otherwise used as before.
 ``map_agent.py --rebuild`` makes all three again.
 """
 
@@ -63,7 +63,11 @@ FIT = (
 LINKS: Settings = {geometry: INLIERS}
 MOTION: Settings = {geometry: VIEW + CALIBRATION, mapping: ("HORIZON_SHIFT_PX",)}
 MAP: Settings = {
-    geometry: VIEW + CALIBRATION + INLIERS + FIT + ("MAP_HALF_EXTENT",),
+    geometry: VIEW
+    + CALIBRATION
+    + INLIERS
+    + FIT
+    + ("MAP_HALF_EXTENT", "MAP_BOUNDS_POLICY", "MAP_BOUNDS_MARGIN"),
     mapping: (
         "NODE_EVERY",
         "QUERY_EVERY",

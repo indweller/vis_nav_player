@@ -126,6 +126,7 @@ class Localiser:
         self.grey_diff = math.nan
         """The grey difference of the latest frame to the one before (NaN: none)."""
         self.source: str | None = None
+        self.last_vo: tuple[float, float, float] | None = None
         """How the latest step came: "vo", "calibrated" or "online" (None: no step)."""
         self.sift = cv2.SIFT_create()
         self.rng = np.random.default_rng(0)
@@ -152,6 +153,7 @@ class Localiser:
         self.grey_diff = math.nan if self.grey is None else grey_difference(self.grey, grey)
         self.grey = grey
         self.source = None
+        self.last_vo = None
         self.ticks += 1
         self.since_fix += 1
         if self.previous is not None:
@@ -211,6 +213,7 @@ class Localiser:
             step = None
         if step is not None:
             self.source = "vo"
+            self.last_vo = step
             if action:
                 self.samples.setdefault(action, []).append(step)
         else:

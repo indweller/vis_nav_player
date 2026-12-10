@@ -51,6 +51,7 @@ from geometry import (
     match_features,
     relative_pose,
     snap,
+    transform,
     visual_odometry,
     vlad,
     wall_view,
@@ -517,8 +518,31 @@ def solve_rounds(
     return solve(tracked, starts, kept), kept
 
 
+def corrected_frame_poses(dead: np.ndarray, nodes: np.ndarray) -> np.ndarray:
+    """Apply each optimized node's correction to its following recorded frames."""
+    poses = np.empty_like(dead)
+    for f in range(len(dead)):
+        n = f // NODE_EVERY
+        base = n * NODE_EVERY
+        step = between(tuple(dead[base]), tuple(dead[f]))
+        poses[f] = compose(tuple(nodes[n]), step)
+    return poses
+
+
 def make_grid(tracked: list[Tracked], poses: list[np.ndarray]) -> OccupancyMap:
-    grid = OccupancyMap()
+    extent = 0.0
+    for t, route_poses in zip(tracked, poses, strict=True):
+        frames = corrected_frame_poses(t.poses, route_poses)
+        if len(frames):
+            if not np.isfinite(frames[:, :2]).all():
+                raise ValueError("nonfinite reconstructed robot position")
+            extent = max(extent, float(np.max(np.abs(frames[:, :2]))))
+        for node, pose in zip(t.nodes, route_poses, strict=True):
+            local = node.local[np.isfinite(node.local).all(axis=1)]
+            if len(local):
+                world = transform(tuple(pose), local)
+                extent = max(extent, float(np.max(np.abs(world))))
+    grid = OccupancyMap.adaptive(extent)
     for t, route_poses in zip(tracked, poses, strict=True):
         for node, pose in zip(t.nodes, route_poses, strict=True):
             grid.add_scan(tuple(pose), node.local)

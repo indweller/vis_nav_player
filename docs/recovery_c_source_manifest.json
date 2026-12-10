@@ -1,0 +1,48 @@
+{
+  "base_commit": "18d0bc18a57fe432d87d2f221fcbdff814c6f884",
+  "source_sha256": {
+    "source/baseline_agent.py": "5fdde36593410aaa5202e54b98fe66b844307700d950bf9c6d93dfd05af9abc9",
+    "source/caches.py": "11893417d87b0ca21eb9387d014316dc16c42607989da1852dcd29c56f7e079f",
+    "source/cli.py": "5cd7c392408dd368630fd200f3043d1cf1ec95ff5e5e143ae7e3fa9f9c91abdf",
+    "source/eval/common.py": "d73cc00e46ea2d7918ae7445ec3ac6291960bf9cc39ebc14871d6cb21bbe7402",
+    "source/eval/eval_closed_loop.py": "741474e7dcd483d57c687e1b1d85e35b1927704492041bfbaa862c289971c90e",
+    "source/eval/eval_cues.py": "c6e15ec17291c73fc4787b77365caf05985a7ef22eb98a0a8a4a7d8bcd40e5f2",
+    "source/eval/eval_dev_like.py": "0c311ecd4c0a616b79b3c9bcddd4a0dd7c497b77bbe1668f1fc696061b2b8eb8",
+    "source/eval/eval_goal_map.py": "c14e535ca45b8d49eb79b9432a392ad60f4dd5df69107ade7c5ffcb5b10739c7",
+    "source/eval/eval_goal_photos.py": "be8bbf72d85040412673a7e406b4f170cc96adc911646fe32e118661335cd2ae",
+    "source/eval/eval_map.py": "c922b8bd2c7216ba956bc5664662a2f3307feef5cee748d49d6e08726c4c5b4d",
+    "source/eval/eval_planning.py": "4493a031b6d7ccf01a3adda1c960b39f693420dbecab4ec3ed00c87dbd78cc9b",
+    "source/eval/record_gt.py": "8bef6540aec5683f37a426fd2d1caf7578b285e4b3189e3115abd4dd44067f9f",
+    "source/eval/replay_log.py": "6867d75ce332f2d50968961f2bca3433c724f91d08265c7a4a1ab2d4553ddb52",
+    "source/frozen_map.py": "c7440609a62789d994c32e9ba42574ea7626ce53fd47f9667e8cafebaeb8e3d8",
+    "source/geometry.py": "ff3aeeb1b70a7c3634478c0d22f879b990c8a378c8720b9bbf58340a52aea87d",
+    "source/goal.py": "202d87d39ba0e2d1d44564d0bd70d78bd3b4647ddc0c1ca7129379e958f03e2c",
+    "source/keyboard_agent.py": "9bf6525987e6aca6ffc18fd7422239c80a41320f8964a87c22f429b0e45b181b",
+    "source/localiser.py": "e586cc930191757f6f514cc7a5dd9571a0e5f8a6d9a291ede0b6e455b1242041",
+    "source/map_agent.py": "a578ea62805cd5e7f7a1c3cb3b64e4a0191a90c219a2147cb217c8bd7c693228",
+    "source/mapping.py": "c5442fbac20fc500d2c22e3c0d73b05c2f77cdc385daf06783f9db0fdfe6db94",
+    "source/my_agent.py": "080bc33360a202362f6cde049b5a7b3104fa39dab95a3ce64c5b94e76375e10d",
+    "source/navigator.py": "9aa4175067f1912a382e92a50d0a2639ae7f31f14175b3c9af4af09275d58db9",
+    "source/node_filter.py": "b1838d88c3cb74ce6ddd38e868badd69c01f69de6f1b4a2cd6e681b6f6766022",
+    "source/paths.py": "e5b8573d9fcf15f0e7a46cbeaaad8ae2144e683f25e1372b3a004334ff0400b6",
+    "source/planner.py": "54b1fa8245f97d9bd4d145addc541366f93f312a91cd2e8827b4ef4c01c68e70",
+    "source/rl/env.py": "e7dc4333bf707053a11eeea015e63a63d589d0a7fa1e6db8a0340a70c906594b",
+    "source/rl/models.py": "d51c6330780d014ad072a39451cf7410e1f383761aee2ee789c039fc8f3bf7a5",
+    "source/rl/play.py": "38a268b162dc6b3ce1ded5b745a7781d4b3efe054fb49c522ca3f6f0741503bf",
+    "source/rl/train.py": "de670a32227b400d72aef8ba3432db9ebf3b866a50df2a622d0ced7a46db979f",
+    "source/servo.py": "93f16fb190b4de0a5e05f99cd0a61c34c307a588c226ae7d1351e1c42474586b",
+    "source/view_map.py": "6dd624f779fe039c7778b07597dd06684ef6612da2741c852d9cd8275bdc79bf",
+    "source/vlad.py": "e4401e7dbf76c883013e301a3f5786b440de6006b7657d55876ae6f6d38f1e27"
+  },
+  "config_sha256": {
+    "pyproject.toml": "79c9fa31dd49a4beb22728c6943c2cf6b09832dfb5415bab7b51c2d2fc2c589f",
+    "uv.lock": "9c42ed4d1d1d0881049a6223b5883ae25b008854f7f1157eb4d2530ed53cf693",
+    "data/floor_mask.npz": "1207c6c64913c4f9975e27eb47455b60723813a20040830232140e4e9b317827"
+  },
+  "tested_packages": {
+    "vis-nav-sdk": "0.7.5",
+    "vis-nav-sim": "0.1.4",
+    "numpy": "2.5.2",
+    "opencv-python-headless": "5.0.0.93"
+  }
+}

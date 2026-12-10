@@ -3,8 +3,8 @@ Map-based agent: follows a path on the frozen map to the goal, then homes in on 
 
 At construction it builds (or loads) the frozen map of the exploration data (``map_graph.npz``
 and the planner's ``links.npz`` cached in the data directory, the motion calibration in
-``motion.json``). Each cache keeps a fingerprint of the settings it was made with and warns when
-stale (caches.py); --rebuild makes all three again. At setup the goal is ``goal.find_goal`` on
+``motion.json``). Map caches reject incompatible settings; motion and link caches warn when stale
+(caches.py). --rebuild makes all three again. At setup the goal is ``goal.find_goal`` on
 the four target views (or the ``goal_override`` pose, for evaluations), the localiser starts at
 the map's origin (the spawn), and a navigator plans to the goal.
 
@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -150,6 +151,8 @@ class MapAgent(Agent):
         """``config``: the tuning parameters (``Config()`` if None).
         ``goal_override``: a goal pose in the map frame, used instead of ``find_goal``.
         ``rebuild``: make the three caches (map, motion, links) again rather than load them."""
+        if os.environ.get("VIS_NAV_OFFLINE_EXPERIMENT") != "1":
+            raise RuntimeError("Progress-recovery variant is restricted to offline experiments")
         self.config = config or Config()
         self.root = Path(data_dir)
         self.goal_override = goal_override
@@ -214,6 +217,9 @@ class MapAgent(Agent):
         self.view: tuple[int, float] | None = None
         """Homing: the goal view the frame matched and the yaw to view 0 it gave."""
         self.result: Result | None = None
+        self.stall_forwards = 0
+        self.stall_recoveries = 0
+        self.recovery_events = []
 
     # -- the session
 
@@ -260,6 +266,7 @@ class MapAgent(Agent):
     def act(self, obs: Observation) -> tuple[Action, int]:
         self.guarded = False
         self.view = None
+        taken = self.last
         if self.navigator is None:
             estimate = self.localiser.step(obs.image, self.last)
             self.update = navigator_module.Update(estimate, None, None, None)
@@ -267,6 +274,20 @@ class MapAgent(Agent):
             if self.replan_pending and not self.queue:
                 self.navigator.path, self.replan_pending = None, False
             self.update = self.navigator.update(obs.image, self.last)
+        if self._progress_recovery(taken):
+            if self.stall_recoveries > 3:
+                self.checkin_reason = "unresolved_stall"
+                self.last, self.queue = None, []
+                self.mode = "unresolved_stall"
+                return Action.QUIT, 1
+            self.queue = (
+                ["BACKWARD"] * 2
+                + ["LEFT" if self.stall_recoveries % 2 else "RIGHT"] * 12
+                + ["FORWARD"] * 5
+            )
+            self.mode = "stall_recovery"
+            if self.navigator is not None:
+                self.navigator.path = None
         if obs.steps_left < LOW_STEPS:
             return self._checkin("low_steps")
         if self.navigator is None:
@@ -277,6 +298,27 @@ class MapAgent(Agent):
             if self.queue == ["CHECKIN"]:
                 return self._checkin(self.checkin_reason or "homed")
         return self._move(self.queue.pop(0), obs)
+
+    def _progress_recovery(self, taken: str | None) -> bool:
+        """Detect image-stable FORWARD attempts only when valid VO corroborates them."""
+        vo = self.localiser.last_vo
+        grey = self.localiser.grey_diff
+        if taken != "FORWARD":
+            self.stall_forwards = 0
+            return False
+        distance = math.hypot(*vo[:2]) if vo is not None else math.nan
+        stationary = (
+            math.isfinite(grey) and grey < 2.0 and math.isfinite(distance) and distance < 0.006
+        )
+        self.stall_forwards = self.stall_forwards + 1 if stationary else 0
+        if self.stall_forwards < 20:
+            return False
+        self.stall_forwards = 0
+        self.stall_recoveries += 1
+        self.recovery_events.append(
+            {"tick": self.localiser.ticks, "attempt": self.stall_recoveries}
+        )
+        return True
 
     def _move(self, name: str, obs: Observation) -> tuple[Action, int]:
         """One tick of ``name``, unless the wall guard turns a FORWARD into a retreat."""
@@ -489,7 +531,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--rebuild",
         action="store_true",
-        help="make the map, motion and links caches again (they warn when stale)",
+        help="make the map, motion and links caches again",
     )
     add_config_arguments(parser)
     args = parser.parse_args(argv)

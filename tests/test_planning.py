@@ -142,6 +142,54 @@ def test_segment_meets_a_wall_only_across_it():
     assert not crosses_occupied(grid, np.array([-5.0, 0.0]), np.array([-4.0, 0.0]))  # off the grid
 
 
+def test_segment_is_symmetric_on_a_baseline_shortcut():
+    occupied = np.zeros((280, 280), bool)
+    occupied[180, 233] = True
+    grid = SimpleNamespace(occupied=lambda: occupied, origin=np.array([-7.0, -7.0]), res=0.05)
+    a = np.array([4.61470782519531, 1.8794980979384066])
+    b = np.array([4.701272084658219, 2.0971470647431496])
+    assert crosses_occupied(grid, a, b)
+    assert crosses_occupied(grid, b, a)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ([0.0, 0.0], [0.4, 0.0]),
+        ([0.0, 0.0], [0.0, 0.4]),
+        ([0.0, 0.0], [0.4, 0.4]),
+        ([0.01, 0.01], [0.11, 0.21]),
+        ([-1.5, 0.2], [-1.1, 0.4]),
+    ],
+)
+def test_segment_classification_is_symmetric(a, b):
+    grid = grid_with_wall_at(0.05)
+    assert crosses_occupied(grid, np.array(a), np.array(b)) == crosses_occupied(
+        grid, np.array(b), np.array(a)
+    )
+
+
+def test_outside_policy_is_opt_in_and_uses_half_open_boundary():
+    grid = grid_with_wall_at(0.5)
+    lo = np.array([-1.0, -0.5])
+    inside = np.array([-0.9, -0.5])
+    high = np.array([1.0, -0.5])
+    assert not crosses_occupied(grid, lo, inside, outside_occupied=True)
+    assert crosses_occupied(grid, inside, high, outside_occupied=True)
+    assert crosses_occupied(grid, high, inside, outside_occupied=True)
+    assert not crosses_occupied(grid, np.array([1.0, -0.5]), np.array([1.1, -0.5]))
+
+
+def test_symmetric_raster_is_not_a_closed_cell_supercover():
+    occupied = np.zeros((4, 4), bool)
+    occupied[0, 1] = True
+    grid = SimpleNamespace(occupied=lambda: occupied, origin=np.zeros(2), res=1.0)
+    a, b = np.array([0.5, 0.5]), np.array([1.5, 1.5])
+    # The continuous segment touches this cell at its corner; neither raster visits it.
+    assert not crosses_occupied(grid, a, b)
+    assert not crosses_occupied(grid, b, a)
+
+
 def test_links_through_a_wall_are_dropped():
     left, right = line((0, 0), (0, 0.9), 10), line((0.1, 0), (0.1, 0.9), 10)
     frozen = SimpleNamespace(poses=[left, right], grid=grid_with_wall_at(0.05))

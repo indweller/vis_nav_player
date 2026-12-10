@@ -16,6 +16,7 @@ of the wall points of every image column (for layout checks). mapping.py's logic
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 from collections.abc import Sequence
@@ -24,6 +25,7 @@ from pathlib import Path
 
 import caches
 import cv2
+import geometry
 import mapping
 import numpy as np
 from geometry import (
@@ -32,7 +34,6 @@ from geometry import (
     OccupancyMap,
     WallView,
     between,
-    compose,
     ranges,
     transform,
     vlad,
@@ -44,6 +45,74 @@ from tqdm import tqdm
 MAP_NAME = "map_graph.npz"
 COLUMN_RANGE_M = 2.5
 """Column wall points further than this are not kept."""
+
+
+def grid_cache_fields(grid: OccupancyMap, floor: FloorMask) -> dict:
+    """Version and authenticate the adaptive grid metadata stored with a frozen map."""
+    extent = float(grid.geometry_extent)
+    half = geometry.adaptive_half_extent(extent)
+    cells = round(2 * half / geometry.MAP_RES)
+    if (
+        grid.res != geometry.MAP_RES
+        or grid.log_odds.shape != (cells, cells)
+        or not np.array_equal(grid.origin, np.array([-half, -half]))
+    ):
+        raise ValueError("grid dimensions, origin or resolution do not match adaptive bounds")
+    stamp = caches.fingerprint(caches.MAP, floor)
+    values = (
+        stamp,
+        geometry.MAP_BOUNDS_POLICY,
+        geometry.MAP_BOUNDS_MARGIN,
+        extent,
+        tuple(float(x) for x in grid.origin),
+        grid.log_odds.shape,
+        float(grid.res),
+    )
+    return {
+        "fingerprint": stamp,
+        "bounds_policy": geometry.MAP_BOUNDS_POLICY,
+        "bounds_margin": geometry.MAP_BOUNDS_MARGIN,
+        "bounds_extent": extent,
+        "bounds_fingerprint": hashlib.sha256(repr(values).encode()).hexdigest(),
+    }
+
+
+def validate_grid_cache(data, floor: FloorMask) -> None:
+    """Reject stale, incomplete, or internally inconsistent adaptive-map caches."""
+    required = {
+        "fingerprint",
+        "bounds_policy",
+        "bounds_margin",
+        "bounds_extent",
+        "bounds_fingerprint",
+        "log_odds",
+        "origin",
+        "res",
+    }
+    if not required.issubset(data.files):
+        raise ValueError("incompatible frozen map: adaptive bounds metadata missing; rebuild")
+    if (
+        str(data["fingerprint"]) != caches.fingerprint(caches.MAP, floor)
+        or str(data["bounds_policy"]) != geometry.MAP_BOUNDS_POLICY
+        or float(data["bounds_margin"]) != geometry.MAP_BOUNDS_MARGIN
+    ):
+        raise ValueError("incompatible frozen map settings or bounds policy; rebuild")
+    grid = OccupancyMap.__new__(OccupancyMap)
+    grid.log_odds = data["log_odds"]
+    grid.origin = data["origin"]
+    grid.res = float(data["res"])
+    grid.geometry_extent = float(data["bounds_extent"])
+    expected = grid_cache_fields(grid, floor)
+    if str(data["bounds_fingerprint"]) != expected["bounds_fingerprint"]:
+        raise ValueError("incompatible frozen map bounds fingerprint; rebuild")
+    if "routes" in data.files:
+        for route in range(int(data["routes"])):
+            key = f"poses_{route}"
+            if key not in data.files:
+                raise ValueError("incompatible frozen map: missing reconstructed poses; rebuild")
+            xy = data[key][:, :2]
+            if not np.isfinite(xy).all() or (np.abs(xy) > grid.geometry_extent + 1e-9).any():
+                raise ValueError("incompatible frozen map: poses exceed stored bounds; rebuild")
 
 
 class SiftStore:
@@ -221,13 +290,7 @@ def every_frame_poses(result: mapping.MapResult) -> list[np.ndarray]:
     """Per route, the graph pose of every frame (see the module doc)."""
     out = []
     for nodes, dead in zip(result.variants["graph"].poses, result.dead_reckoned, strict=True):
-        poses = np.empty_like(dead)
-        for f in range(len(dead)):
-            n = f // mapping.NODE_EVERY
-            base = n * mapping.NODE_EVERY
-            step = between(tuple(dead[base]), tuple(dead[f]))
-            poses[f] = compose(tuple(nodes[n]), step)
-        out.append(poses)
+        out.append(mapping.corrected_frame_poses(dead, nodes))
     return out
 
 
@@ -260,7 +323,7 @@ def freeze(routes: list[mapping.Route], camera_dict: dict, floor: FloorMask, pat
         centers=centers,
         vlad=vlads,
         camera=np.array([camera_dict[k] for k in CAMERA_KEYS]),
-        fingerprint=caches.fingerprint(caches.MAP, floor),
+        **grid_cache_fields(grid, floor),
     )
     store.flush()
 
@@ -270,14 +333,15 @@ CAMERA_KEYS = ("width", "height", "fx", "fy", "cx", "cy")
 
 def load(path: Path, routes: list[mapping.Route], floor: FloorMask) -> FrozenMap:
     with np.load(path) as data:
+        validate_grid_cache(data, floor)
         n = int(data["routes"])
         poses = [data[f"poses_{r}"] for r in range(n)]
         camera_dict = dict(zip(CAMERA_KEYS, data["camera"].tolist(), strict=True))
         camera_dict.update(width=int(camera_dict["width"]), height=int(camera_dict["height"]))
         centers, vlads = data["centers"], data["vlad"].astype(np.float32)
-        saved = str(data["fingerprint"]) if "fingerprint" in data.files else None
-    caches.check(path, saved, caches.fingerprint(caches.MAP, floor))
+        bounds_extent = float(data["bounds_extent"])
     grid = OccupancyMap.load(path)  # the same file's log_odds, origin and res
+    grid.geometry_extent = bounds_extent
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + mapping.HORIZON_SHIFT_PX})
     return FrozenMap(poses, grid, centers, vlads, SiftStore(routes, camera, floor, path.parent))
 

@@ -50,6 +50,9 @@ MAP_RES = 0.05
 MAP_HALF_EXTENT = 7.0
 """An OccupancyMap spans this many metres either side of its origin: a 31-cell maze (6.2 m) from
 any start inside it."""
+MAP_BOUNDS_POLICY = "centered-square-v1"
+MAP_BOUNDS_MARGIN = 0.25
+"""Metres of margin around reconstructed poses and finite mapped wall observations."""
 LOG_ODDS_HIT = math.log(0.7 / 0.3)
 """Added to a cell once per scan with a point in it."""
 LOG_ODDS_MAX = 5.0
@@ -320,6 +323,17 @@ class LikelihoodField:
         return np.where(inside, top * (1 - fv) + bottom * fv, 0.0)
 
 
+def adaptive_half_extent(max_abs: float) -> float:
+    """Cell-aligned half-extent covering a nonnegative maximum coordinate and the margin."""
+    if not np.isfinite(max_abs) or max_abs < 0:
+        raise ValueError("map geometry extent must be finite and nonnegative")
+    cells = max(
+        math.ceil(MAP_HALF_EXTENT / MAP_RES),
+        math.ceil((max_abs + MAP_BOUNDS_MARGIN) / MAP_RES),
+    )
+    return cells * MAP_RES
+
+
 class OccupancyMap:
     """Log-odds occupancy at ``res`` metres, ``half_extent`` either side of the origin; cell
     ``(row, col)`` covers ``y`` from ``origin[1] + row res`` and ``x`` from ``origin[0] + col
@@ -330,6 +344,13 @@ class OccupancyMap:
         self.origin = np.array([-half_extent, -half_extent])
         size = int(round(2 * half_extent / res))
         self.log_odds = np.zeros((size, size), np.float32)
+
+    @classmethod
+    def adaptive(cls, max_abs: float) -> OccupancyMap:
+        """Square map covering the supplied maximum absolute coordinate plus margin."""
+        grid = cls(half_extent=adaptive_half_extent(max_abs), res=MAP_RES)
+        grid.geometry_extent = float(max_abs)
+        return grid
 
     def cells(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Rows and columns of the map points ``xy``, and whether each is on the map."""

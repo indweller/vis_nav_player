@@ -20,3 +20,9 @@ vis_nav_player.log
 .pytest_cache/
 
 results/
+
+# Local recordings, caches and results for the portable offline evaluation harness
+/tools/recovery_checkpoint/recordings/
+/tools/recovery_checkpoint/metadata/
+/tools/recovery_checkpoint/episodes/
+/tools/recovery_checkpoint/traces/

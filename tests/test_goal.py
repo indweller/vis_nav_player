@@ -40,7 +40,7 @@ def test_a_frozen_map_loads_back_as_it_was_saved(tmp_path, monkeypatch, capsys):
     n = mapping.NODE_EVERY
     rng = np.random.default_rng(1)
     dead = [np.cumsum(rng.normal(0, 0.01, (2 * n + 1, 3)), axis=0) for _ in range(2)]
-    grid = OccupancyMap(half_extent=1.0)
+    grid = OccupancyMap.adaptive(0.5)
     grid.add_scan((0.0, 0.0, 0.0), np.array([[0.5, 0.0], [0.5, 0.1]]))
     centers = rng.normal(size=(4, 128)).astype(np.float32)
     result = mapping.MapResult(
