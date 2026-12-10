@@ -14,13 +14,13 @@
     "source/eval/eval_planning.py": "4493a031b6d7ccf01a3adda1c960b39f693420dbecab4ec3ed00c87dbd78cc9b",
     "source/eval/record_gt.py": "8bef6540aec5683f37a426fd2d1caf7578b285e4b3189e3115abd4dd44067f9f",
     "source/eval/replay_log.py": "6867d75ce332f2d50968961f2bca3433c724f91d08265c7a4a1ab2d4553ddb52",
-    "source/frozen_map.py": "c7440609a62789d994c32e9ba42574ea7626ce53fd47f9667e8cafebaeb8e3d8",
+    "source/frozen_map.py": "87ae48efd9599039132d1392e3c2859fb27a5c60e5563bf2cf6284829b65c030",
     "source/geometry.py": "ff3aeeb1b70a7c3634478c0d22f879b990c8a378c8720b9bbf58340a52aea87d",
     "source/goal.py": "202d87d39ba0e2d1d44564d0bd70d78bd3b4647ddc0c1ca7129379e958f03e2c",
     "source/keyboard_agent.py": "9bf6525987e6aca6ffc18fd7422239c80a41320f8964a87c22f429b0e45b181b",
     "source/localiser.py": "e586cc930191757f6f514cc7a5dd9571a0e5f8a6d9a291ede0b6e455b1242041",
-    "source/map_agent.py": "a578ea62805cd5e7f7a1c3cb3b64e4a0191a90c219a2147cb217c8bd7c693228",
-    "source/mapping.py": "c5442fbac20fc500d2c22e3c0d73b05c2f77cdc385daf06783f9db0fdfe6db94",
+    "source/map_agent.py": "456664dee553128788813fb3abb7234deddd65e844f2eae947394099ac6b4660",
+    "source/mapping.py": "c18c73692cf91657d9f8769840abf188ebc89d84560ba9e4b084bea08dd1f1cc",
     "source/my_agent.py": "080bc33360a202362f6cde049b5a7b3104fa39dab95a3ce64c5b94e76375e10d",
     "source/navigator.py": "9aa4175067f1912a382e92a50d0a2639ae7f31f14175b3c9af4af09275d58db9",
     "source/node_filter.py": "b1838d88c3cb74ce6ddd38e868badd69c01f69de6f1b4a2cd6e681b6f6766022",
@@ -35,8 +35,8 @@
     "source/vlad.py": "e4401e7dbf76c883013e301a3f5786b440de6006b7657d55876ae6f6d38f1e27"
   },
   "config_sha256": {
-    "pyproject.toml": "79c9fa31dd49a4beb22728c6943c2cf6b09832dfb5415bab7b51c2d2fc2c589f",
-    "uv.lock": "9c42ed4d1d1d0881049a6223b5883ae25b008854f7f1157eb4d2530ed53cf693",
+    "pyproject.toml": "1936ad71a9399b52390e87d1480298d5e7f66ab7932d53d31b8032dbd07857ee",
+    "uv.lock": "68d99c935160dd41a9cfb77e080e00bf19498aee9740402f16f4a6c63e806f88",
     "data/floor_mask.npz": "1207c6c64913c4f9975e27eb47455b60723813a20040830232140e4e9b317827"
   },
   "tested_packages": {

@@ -13,6 +13,9 @@ dependencies = [
     "scipy>=1.10",
 ]
 
+[project.optional-dependencies]
+gtsam = ["gtsam==4.3.0; python_version >= '3.11'"]
+
 [tool.uv]
 package = true
 # `uv sync` installs the core, dev, and the local simulator (3 MB): --local works out of

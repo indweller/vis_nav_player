@@ -294,9 +294,16 @@ def every_frame_poses(result: mapping.MapResult) -> list[np.ndarray]:
     return out
 
 
-def freeze(routes: list[mapping.Route], camera_dict: dict, floor: FloorMask, path: Path) -> None:
+def freeze(
+    routes: list[mapping.Route],
+    camera_dict: dict,
+    floor: FloorMask,
+    path: Path,
+    *,
+    solver: str = "scipy",
+) -> None:
     """Build the graph variant over ``routes`` and write ``path`` and the SIFT sidecar."""
-    result = mapping.build(routes, camera_dict, floor, variants=("graph",))
+    result = mapping.build(routes, camera_dict, floor, variants=("graph",), solver=solver)
     poses = every_frame_poses(result)
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + mapping.HORIZON_SHIFT_PX})
     store = SiftStore(routes, camera, floor, path.parent)
@@ -323,6 +330,7 @@ def freeze(routes: list[mapping.Route], camera_dict: dict, floor: FloorMask, pat
         centers=centers,
         vlad=vlads,
         camera=np.array([camera_dict[k] for k in CAMERA_KEYS]),
+        solver=solver,
         **grid_cache_fields(grid, floor),
     )
     store.flush()
@@ -331,8 +339,20 @@ def freeze(routes: list[mapping.Route], camera_dict: dict, floor: FloorMask, pat
 CAMERA_KEYS = ("width", "height", "fx", "fy", "cx", "cy")
 
 
-def load(path: Path, routes: list[mapping.Route], floor: FloorMask) -> FrozenMap:
+def load(
+    path: Path, routes: list[mapping.Route], floor: FloorMask, *, solver: str = "scipy"
+) -> FrozenMap:
     with np.load(path) as data:
+        if "solver" not in data.files:
+            if solver != "scipy":
+                raise ValueError("frozen map solver provenance is missing")
+            import warnings
+
+            warnings.warn("Legacy map solver provenance is unverified", stacklevel=2)
+        elif str(data["solver"]) != solver:
+            raise ValueError(
+                f"frozen map solver {str(data['solver'])!r} differs from requested {solver!r}"
+            )
         validate_grid_cache(data, floor)
         n = int(data["routes"])
         poses = [data[f"poses_{r}"] for r in range(n)]
@@ -347,7 +367,7 @@ def load(path: Path, routes: list[mapping.Route], floor: FloorMask) -> FrozenMap
 
 
 def get(
-    root: Path, camera_dict: dict, floor: FloorMask, *, rebuild: bool = False
+    root: Path, camera_dict: dict, floor: FloorMask, *, rebuild: bool = False, solver: str = "scipy"
 ) -> tuple[FrozenMap, list[mapping.Route]]:
     """The frozen map of the recording at ``root``: loaded from ``root/map_graph.npz`` when
     present, else (or with ``rebuild``) built and saved first."""
@@ -356,5 +376,5 @@ def get(
     if rebuild or not path.exists():
         for sidecar in [*root.glob("sift_r*.npz"), *root.glob("points_r*.npz")]:
             sidecar.unlink()
-        freeze(routes, camera_dict, floor, path)
-    return load(path, routes, floor), routes
+        freeze(routes, camera_dict, floor, path, solver=solver)
+    return load(path, routes, floor, solver=solver), routes

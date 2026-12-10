@@ -1,0 +1,43 @@
+{
+  "result": {
+    "goal_tier": "perfect",
+    "nav_steps": 980,
+    "spl": 0.963265306122449,
+    "points": 10.0,
+    "max_points": 10.0,
+    "awarded": {
+      "Distance": 3.0,
+      "Heading": 3.0,
+      "SPL": 4.0
+    },
+    "job_id": "a8300817-0274-4e22-b615-d2b4c1eadeb3",
+    "session_id": "ad6c55a68ada",
+    "arrival": {
+      "distance_m": 0.029607325829261153,
+      "heading_deg": 5.228704641284117
+    },
+    "think": {
+      "total_ms": 24152.772,
+      "mean_ms": 24.621,
+      "p95_ms": 68.012,
+      "max_ms": 4017.097,
+      "measured_total_ms": 23867.685,
+      "measured_mean_ms": 24.33,
+      "measured_p95_ms": 66.798,
+      "server_ms": 1582.469,
+      "steps_measured": 981
+    },
+    "attempts_used": 1,
+    "attempts_allowed": 3
+  },
+  "checkin_reason": "homed",
+  "estimated_goal": [
+    6.364934378883428,
+    4.38717985025065,
+    3.00480234704702
+  ],
+  "records": 981,
+  "operator_history": [],
+  "abort_request": null,
+  "abort_outcome": null
+}

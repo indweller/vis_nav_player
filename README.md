@@ -1,153 +1,115 @@
-# Visual Navigation Challenge — vis_nav_player
+# Visual navigation: Recovery C and metric mapping
 
-Fork of the [ai4ce starter kit](https://github.com/ai4ce/vis_nav_player) for NYU ROB-GY 6203 Robot
-Perception. A robot is placed in a maze it has explored before. The agent gets its camera frames, four
-photos of the goal and an exploration dataset. It picks each move and checks in when it thinks it has
-arrived. Runs are scored on distance to the goal (≤ 0.2 m), heading (≤ 30°) and path length (SPL).
+An offline map and a camera-only controller navigate a robot from a starting pose to the pose shown in four target photographs. The final actual challenge used an adaptive GTSAM map and Recovery C. Its **SDK result was 10/10, SPL 0.963265, 980 navigation steps, 0.029607 m position error and 5.2287° heading error**. It was autonomous, with no manual intervention. The result is a single hosted trial, not a general success-rate estimate. [Recorded result](docs/evidence/actual_completion.json) · [Results and limitations](docs/EXPERIMENTS_AND_RESULTS.md) · [Presentation guide](docs/PRESENTATION_GUIDE.md)
 
-Course tutorial: <https://visual-navigation-challenge.ai4ce.dev/>
+![System architecture](docs/figures/01_architecture.png)
 
-## Recovery C checkpoint
+The offline pipeline processes exploration routes and target photographs. Its output is a frozen metric map and a place graph. At runtime, the robot receives camera frames, localizes in that map, follows a Dijkstra route, uses visual homing, and checks in. The occupancy map records wall **hits**, not verified free space. Poses, paths and reconstructed maps are estimates; the exploration data contains no ground-truth trajectories.
 
-This branch records Geometry Variant C plus the tested **offline-only** progress-recovery
-experiment. It is not a hosted-ready controller. The recovery hosted launcher is disabled:
-stale observations and wall-guard interruptions can cause the existing bounded recovery counter
-to exhaust incorrectly. Do not bypass that guard or use this snapshot for a hosted challenge.
+## Six functions and source map
 
-The matched local 41×41 suite reached 11 of 12 check-ins and preserved all eight original
-Geometry Variant C successful trajectories and scores; seed 102/goal 2 still failed because
-false relocalization remains unresolved. This recovery implementation has not been evaluated
-on a hosted development run. The later recovery-coordination and B2 experiments are excluded.
-See [Recovery C provenance and local assets](docs/RECOVERY_C_CHECKPOINT.md) for the exact
-source baseline, validation, asset requirements and limitations.
+1. **Perception** — `source/geometry.py`, `source/mapping.py`, `source/vlad.py`: image features (SIFT/RootSIFT), floor masks, camera projection and wall observations produce frame-to-frame and map measurements. Camera calibration is fixed by `geometry.CAMERA`; the project uses a 0.05 m occupancy grid.
+2. **Localization** — `source/localiser.py`, `source/frozen_map.py`: visual motion propagates the pose and retrieval/geometric matching provides corrections against stored exploration features. Motion calibration is data-derived and cached. The estimate is not ground truth.
+3. **Environment representation** — `source/mapping.py`, `source/frozen_map.py`: visual odometry and geometrically checked loop closures form a pose graph; optimization adjusts its poses, and floor/wall projections create a square adaptive hit-only grid. GTSAM 4.3.0 is optional; SciPy remains the default.
+4. **Goal localization** — `source/goal.py`: four views cropped from `target.jpg` are matched to the map using VLAD retrieval and geometric/multiview evidence to estimate goal position and yaw. Repetitive scenes can produce competing hypotheses.
+5. **Planning and navigation** — `source/planner.py`, `source/navigator.py`, `source/map_agent.py`: consecutive exploration edges and visually verified shortcuts form a place graph; Dijkstra selects a route. Waypoint lookahead is 0.15 m, the graph shortcut radius is 0.25 m, and replanning is periodic or triggered by drift. Recovery C detects stalled progress and attempts a bounded recovery. The wall guard uses local perception.
+6. **Homing and CHECKIN** — `source/servo.py`, `source/map_agent.py`: target-image matching helps align the final view and heading; homing uses configured tolerances and ultimately returns SDK CHECKIN. The user-facing launcher suppresses automatic stall-based QUIT and enters HOLD.
 
-## Status
+In a pose graph, a typical relative-pose residual is `r_ij = Log(z_ij⁻¹ · (x_i⁻¹ · x_j))`; optimization minimizes robust weighted residuals and route-start priors. The SciPy implementation applies its Huber loss to individual whitened residual components. The GTSAM adapter uses a robust noise model on each Pose2 factor; these objectives are not strictly identical. Both use the same observations and map-building pipeline, but their results need not be numerically identical. The fresh practice GTSAM map took 558.15 s of recorded pipeline stages and about 2.5 s in graph optimization; this is not a controlled full-map speedup comparison. See `optimise` and `optimise_gtsam` in `source/mapping.py`.
 
-| Part | State |
-|---|---|
-| Pose-free metric map (`mapping.py`) | **Working, frozen.** Trajectories are within about 0.05–0.2 m of truth. The occupancy grid is noisy. |
-| Goal identification (`goal.py`) | **Working.** The right exploration frame is found, with an accurate relative pose. Map-frame error is dominated by mapping error. |
-| Planning and localisation (`planner.py`, `localiser.py`, `navigator.py`) | **Built, evaluated with an oracle driver.** Online localisation on the frozen map and Dijkstra over a place graph. See `eval_planning.py`. |
-| Map-based agent (`map_agent.py`) | **The agent.** Path follower, wall guard and visual homing on the navigator. On the midterm-like maze (`eval_dev_like.py --seed 10`) it reaches all 10 goals. |
+## Results
 
-The approach: a metric map built from exploration data only (no poses), goal identification in that
-map, then a controller that tracks the robot from the known spawn pose and homes in on the goal.
-The earlier place-recognition agent (`my_agent.py`) and its evaluations are archived in
-`source/legacy/`.
+| Hosted run | Controller / map | Assistance | Score | SPL | Steps | Distance error | Heading error |
+|---|---|---|---:|---:|---:|---:|---:|
+| Practice 4 | Recovery C / SciPy | Autonomous | 10/10 | 1.00 | 741 | 0.04699 m | 4.07° |
+| Practice 5 | Recovery C / GTSAM | Autonomous | 10/10 | 1.00 | 646 | 0.04749 m | 2.70° |
+| Practice 6 | Recovery C / GTSAM | **54 manual actions** | 10/10 | 1.00 | 677 | 0.03109 m | 3.37° |
+| Actual | Recovery C / GTSAM | Autonomous | 10/10 | 0.963265 | 980 | 0.029607 m | 5.2287° |
 
-## Setup
+Practice conditions and goals may differ; this is not a controlled comparison of solver-driven performance. The actual offline map had an alternative goal candidate about 4.42 m away, and 40 of its 118 planned segments crossed cells marked occupied. All were consecutive exploration edges; verified shortcuts and attachments passed the recorded test. Hit-only wall detections can be false positives, so these flags do not establish physical collisions. The successful run does not resolve the uncertainty for every scenario.
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync                     # core + dev + local simulator (vis-nav-sim)
+![Actual hosted route](docs/figures/04_actual_hosted_trajectory.png)
+
+## Install and retrieve maps
+
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The validated environment used macOS arm64, Python 3.12.14, SDK 0.7.5, NumPy 2.5.2, SciPy 1.18.1 and GTSAM 4.3.0. Installation may contact package indexes, including the SDK index; the offline checks below do not contact the challenge server.
+
+```sh
+git clone --branch stavan https://github.com/indweller/vis_nav_player.git
+cd vis_nav_player
+uv sync --locked --extra gtsam
+mkdir -p data artifacts/cache
+cp artifacts/floor_mask.npz data/floor_mask.npz
 ```
 
-`uv sync` installs the project in editable mode with `source/` and `source/eval/` on the path, so
-their modules import each other by name (`import geometry`, `from common import ...`) from any script.
+Download the desired `practice_gtsam.tar`, `actual_gtsam.tar`, and optionally `practice_scipy.tar` from [release v41x41-artifacts-1](https://github.com/indweller/vis_nav_player/releases/tag/v41x41-artifacts-1). From the directory containing the archives:
 
-Copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`. Every agent also takes
-`--challenge`, `--api-key`, or `--local <seed>` to run on the local simulator (no attempt spent).
-For this checkpoint, the recovery `MapAgent` refuses construction unless
-`VIS_NAV_OFFLINE_EXPERIMENT=1`; that opt-in is for offline work only.
-
-```bash
-VIS_NAV_OFFLINE_EXPERIMENT=1 uv run source/map_agent.py --local 7
-VIS_NAV_OFFLINE_EXPERIMENT=1 uv run source/map_agent.py --test-local --data data/<id>
-uv run source/keyboard_agent.py --local 7                     # drive by hand
-uv run pytest -q && uv run ruff check . && uv run ruff format --check .
+```sh
+shasum -a 256 -c /path/to/vis_nav_player/artifacts/SHA256SUMS
+# Or check each downloaded file against its line in SHA256SUMS.
+tar -xf practice_gtsam.tar -C /path/to/vis_nav_player/artifacts/cache
+tar -xf actual_gtsam.tar -C /path/to/vis_nav_player/artifacts/cache
+# Optional: tar -xf practice_scipy.tar -C /path/to/vis_nav_player/artifacts/cache
 ```
 
-`map_agent.py`'s tuning parameters are its `Config` (`--lookahead-m`, `--turn-tol`, `--max-turn-ticks`,
-`--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`).
-It caches the frozen map (`map_graph.npz`), the motion calibration (`motion.json`) and the planner's
-links (`links.npz`) in the data directory. Motion and visual caches keep their fingerprints;
-the adaptive frozen-map cache is rejected if its bounds, origin, dimensions, or resolution are
-incompatible. `--rebuild` makes caches again and should not be used on preserved assets.
+`SHA256SUMS` checks all three files; if only one is downloaded, check it against its corresponding line. Each archive contains only runtime caches. It does **not** contain raw exploration images or target photographs. Obtain those separately through an authorized channel and arrange them as `data/datasets/fa948e96c322/{traj_0,traj_1,traj_2,target.jpg}` and `data/datasets/8869523a7415/{traj_0,traj_1,traj_2,target.jpg}`. Each trajectory includes its original metadata and images. The launcher validates every input and cache hash, including challenge identity, camera, grid geometry, bounds and solver; a different dataset is rejected. Override these locations with `VIS_NAV_DATA_ROOT` and `VIS_NAV_ASSET_ROOT` if necessary. It creates an independent writable per-run copy; allow enough space for the inputs and caches plus a 2 GiB margin. Source input images and existing bundles are not written.
 
-## Layout
+`artifacts/manifest.json` contains challenge IDs, historical source checkpoint, solver, dimensions, counts and per-file SHA-256 values; `artifacts/inventories/` records input fingerprints. Portable small arrays, graphs, goal candidates and routes are in `artifacts/exports/`. The actual map is 312×312 with 5,553 graph nodes; the practice GTSAM map is 320×320 with 5,420 nodes. The original practice SciPy grid is 318×318. Raw data and complete hosted camera recordings are intentionally not distributed; a selected actual frame is included for the authorized dashboard figure. Reproducing every recorded action requires the full authorized recording.
 
-| Path | What it does |
-|---|---|
-| `source/map_agent.py` | `MapAgent`: frozen map + `PlaceGraph` + localiser + navigator; drives toward a waypoint 0.15 m along the path (FORWARD under 12° off, else turns), backs off a wall, homes in near the goal (turning by the estimate; a goal-view match widens the tolerance from 5° to 8°), and checks in. |
-| `source/geometry.py` | Single-image geometry and poses. A floor mask gives per-column wall ranges and wall points; Manhattan yaw (heading mod 90°); visual odometry (SIFT wall points + rigid RANSAC); VLAD vectors; occupancy map; scan matching; motion calibration; `Pose`, `wrap`, `compose`, `between`. |
-| `source/mapping.py` | Pose-free map from exploration data: visual odometry + Manhattan snap → VLAD/SIFT loop closures → pose graph (robust least squares) → occupancy grid. No poses or simulator used. |
-| `source/frozen_map.py` | Caches a `mapping.build` result in `map_graph.npz` (every frame's pose, grid, VLAD) plus lazily filled SIFT sidecars. |
-| `source/goal.py` | `find_goal`: for each of the 4 views, VLAD top-20 → rerank by SIFT inliers → relative pose → goal pose and heading (−90°·k for view k). |
-| `source/planner.py` | `PlaceGraph` over every 5th mapped frame: route edges plus links within `link_m` (0.25 m) kept only if they cross no occupied grid cell and share ≥ 15 SIFT inliers (cached in `links.npz`); metric + turn cost; Dijkstra `plan`; `Path.cross_track`. |
-| `source/localiser.py` | Online pose on the frozen map: visual odometry + Manhattan snap (the run's own median motion, else the calibration, where VO fails), VLAD/SIFT fixes blended by sigma. A fix beyond max(0.3 m, 3 sigma) is held until the next fix agrees (0.1 m / 5°); global search when lost uses the same confirmation. |
-| `source/navigator.py` | Localise, replan (no path, cross-track, fix jump, periodic), next waypoint. |
-| `source/caches.py` | The settings fingerprints of the three caches. |
-| `source/servo.py` | SIFT yaw offset between two views (bearing-based). |
-| `source/view_map.py` | Plot a frozen map, the goal and the planned path. |
-| `source/cli.py`, `source/paths.py` | Shared CLI and `.env` loading; the repository root. |
-| `source/keyboard_agent.py` | Drive by hand. |
-| `source/eval/` | Evaluations on the local simulator (below). |
-| `source/legacy/` | Archived: the place-recognition agent, the upstream baseline and RL demo, and their evaluations. See its README. |
-| `scripts/` | `baseline.py` records the regression baseline (find_goal poses, map hashes, plan lengths, the seed-10 midterm-like eval) to `results/baseline/baseline.json`; `check_baseline.py` compares the current code with it. |
-| `data/floor_mask.npz` | Floor colour lookup table, fitted on mazes 1–6. |
+## Offline checks and mapping
 
-## Evaluations (`source/eval/`)
+All commands in this subsection are offline and use no SDK session:
 
-All of these run on the local simulator and use ground truth only for scoring.
-
-| Script | Measures |
-|---|---|
-| `eval_dev_like.py` | **The midterm-like evaluation:** MapAgent through the SDK's `run()` on a dev-challenge-like maze (seed 10 is the regression maze), per goal and tick against the truth. Writes `runs.csv`, `ticks.csv` and plots to `results/eval/dev_like/<seed>/`. |
-| `eval_closed_loop.py` | **MapAgent closed loop** on mazes 7–12, goal found / true / map-true: per-tick log, localisation error, wall guards, stalls, mode fractions, the simulator's check-in and the SDK's local score. Writes plots, `runs.csv` and `ticks.csv` to `results/eval/closed_loop/`. |
-| `eval_map.py` | **Pose-free map vs truth:** trajectory error, wall precision/recall, closures. Writes plots to `results/eval/map/`. |
-| `eval_goal_map.py` | **Goal identification on the frozen map:** the real target + 40 random goals per maze; mazes 7–9 for development, 10–12 held out. Writes plots to `results/eval/goal/`. |
-| `eval_planning.py` | **Planning and localisation with an oracle driver** (direct and detour) on mazes 7–12: localisation error, fixes, lost events, replans, plan quality. Writes plots and `planning.csv` to `results/eval/planning/`. |
-| `eval_goal_photos.py` | **Goal photos vs renders** at `world.target` (msaa 1 and 4, raw and JPEG): pixel diff, `geometry.ranges` diff and floor-mask precision / recall on `world.targets()`. Writes `results/eval/goal_photos.csv`. |
-| `eval_cues.py` | Steering cues (whole-image yaw, free space, SIFT) under position offset; also the true walls the other scripts score against. |
-| `record_gt.py` | Our own exploration recorder with poses (BFS coverage). Its routes don't start at the spawn. |
-| `replay_log.py` | Offline replay of a hosted run log against its frozen map: check-in quality, the localiser, contacts, the path. |
-
-```bash
-uv run source/eval/eval_dev_like.py --seed 10 --maze-size 31 --routes 3 --capture-every 1 --agent-args "--link-m 0.25"
-uv run source/eval/eval_map.py --mazes 7,8,9
-uv run source/eval/eval_goal_map.py --mazes 7,8,9,10,11,12   # --rebuild to rebuild frozen maps
-uv run source/eval/eval_planning.py                          # mazes 7-12, direct and detour
-uv run scripts/check_baseline.py                             # the current code against the baseline
+```sh
+export PYTHONPATH="$PWD/source:$PWD/tools/hosted_manual:$PWD/tools/recovery_checkpoint"
+uv run --offline --no-sync python -m pytest -q -p no:cacheprovider tools/hosted_manual
+uv run --offline --no-sync python -m pytest -q -p no:cacheprovider tests tools/test_gtsam_integration.py tools/test_offline_mapping.py -k 'not test_reaches_checkin and not test_test_local_never_reaches_the_session and not test_calibrate_motion_measures_the_tick and not test_find_goal_places_a_goal_at_a_mapped_place and not test_find_goal_without_features_finds_nothing'
+uv run --offline --no-sync python tools/hosted_manual/launch.py --offline-check --challenge actual --map gtsam
+uv run --offline --no-sync python tools/make_presentation_figures.py
 ```
 
-Evaluation data goes to `data/eval/<seed>/`: `record()` output with the challenge's settings, 3 routes,
-a frame every tick and `student_files=False`, so `poses.json` gives ground truth.
+The actual offline check copies and hashes the complete dataset and cache, loads the map without rebuilding, reruns goal localization and checks the recorded graph and route. It can take time and needs disk space. The tests for complete historical recording playback are skipped unless those private inputs are supplied. The command excludes simulator-rendering tests; in the publication environment the simulator reported that no compatible graphics adapter was available. A separate test that may create a session is also excluded.
 
-## Results so far
+To build a **new** independent map from authorized data (a computationally expensive operation, no server):
 
-- **Map agent, midterm-like maze (seed 10, 31×31, 3 routes):** 10 of 10 goals, 90 points, 5,993
-  steps (the regression baseline).
-- **VLAD agent (archived):** 0 successes. Descriptors are fine (AUC 0.85–0.89). Single-frame
-  localisation jumps around, and open-loop replay of recorded actions drifts.
-- **Geometry:** Manhattan yaw is accurate to about 1°, even at 0.4 m offset. Free-space ranges are
-  within about 1% median.
-- **Mapping (graph variant):** trajectory median error 0.05–0.22 m over 35–65 m routes. Loop closures
-  add little over odometry. Grid wall precision at 0.05 m is 0.25–0.43: walls are thick, with blobs,
-  because the grid records hits only.
-- **Goal identification:** 34% of goals within 0.2 m / 30°, 68% within 0.4 m; held-out mazes only
-  slightly worse. Retrieval error is about 0.08 m and relative-pose error about 0; the miss is the
-  mapped pose of the matched frame (about 0.25 m).
+```sh
+uv run --offline --no-sync python tools/offline_mapping.py \
+  --data data/datasets/8869523a7415 \
+  --workspace results/reconstructions/actual_new \
+  --output results/reconstructions/actual_new/results/initial --solver gtsam
+open results/reconstructions/actual_new/results/initial/occupancy_map.png
+open results/reconstructions/actual_new/results/initial/map_with_route.png
+```
 
-## Challenge facts used
+For practice, substitute the practice data path and a separate workspace. Use `--solver scipy` for the original optimizer. To reuse matching caches, use the same workspace and a **new**, non-existing output directory. Source/environment fingerprint, solver and input identity must match. See `tools/offline_mapping.py --help`.
 
-- Exploration data has a frame every tick, covers every cell, and contains the goal.
-- The spawn is a fixed cell and heading. Every route starts there; the map origin is (0, 0, 0).
-- The server's motion model isn't published, so motion comes from the data (visual odometry), not
-  simulator constants. Wall contact distorts commanded motion.
-- Goal view k is the goal seen at target_yaw + 90°·k; view 0 is the arrival heading.
+## Hosted launch and manual controls
 
-## Known issues
+**These commands connect to the challenge server and may consume attempts.** Only an authorized user should run them; actual challenge 8869523a7415 has a three-attempt restriction. Preflight runs first and the operator must acknowledge actual-map uncertainties and explicitly approve a reservation. The practice policy is checked; an unknown limit requires explicit confirmation. Never infer that a run is attempt-free.
 
-- Map builds are not bit-repeatable (multithreaded k-means, and OpenCV's fundamental-matrix mask on
-  degenerate matches), so a rebuilt cache differs from a saved one by millimetres.
-- `render()` doesn't reproduce `world.targets()` exactly (pixel diff 23–48); possibly anti-aliasing
-  (`msaa=4` on the server). Random-goal views may not match real goal photos.
-- `find_goal`'s confidence doesn't predict success.
-- Some mapping constants (`HORIZON_SHIFT_PX`, pose-graph sigmas, closure gates) were tuned on mazes 7–9.
-- The occupancy grid never clears free space.
-- `data/local-7` and `data/scale/*` are stale recordings from older settings and SDK versions.
+```sh
+# Practice with the original SciPy map; --map scipy is the default.
+uv run --offline --no-sync python tools/hosted_manual/launch.py --viewer
+# Practice with the GTSAM map.
+uv run --offline --no-sync python tools/hosted_manual/launch.py --viewer --map gtsam
+# Actual restricted challenge, explicitly GTSAM.
+uv run --offline --no-sync python tools/hosted_manual/launch.py --viewer --challenge actual --map gtsam
+# After an actual run, completely offline:
+uv run --offline --no-sync python tools/hosted_manual/analyze.py --latest --challenge actual --map gtsam
+```
 
-## Next steps
+The official SDK window and the local Pygame dashboard display one SDK session; only the controller issues robot actions. The local dashboard shows exploration paths, active planned route and accumulated estimated travel. A display crash in manual mode enters HOLD; restart from the terminal and explicitly rearm. Terminal `QUIT YES` requests a server abort; the outcome is not independently guaranteed. Hosted automatic stall-based QUIT is suppressed. Logger, transport, viewer and time-limit safeguards are described in `tools/hosted_manual/`.
 
-1. Check the render mismatch (`msaa=4`) and add view-agreement as a goal confidence.
-2. Optionally refine mapping: a lattice map (walls on the 0.4 m grid) or free-space clearing.
+| Input | Meaning |
+|---|---|
+| `M` | Enter manual mode or explicitly rearm after HOLD |
+| Arrow keys | Manual movement while armed |
+| `A` | Return to autonomous navigation |
+| Terminal `RESTART` | Restart local dashboard; rearming is still required |
+| Terminal `QUIT YES` | Explicitly request abort; outcome depends on SDK/server |
+
+## Evidence, attribution and limitations
+
+[Figure index](docs/figures/README.md) includes captions, source paths and regeneration instructions. [Experiment notes](docs/EXPERIMENTS_AND_RESULTS.md) separate SDK measurements from local estimates. GTSAM work was adapted selectively from teammate `prashanth`'s contribution; Recovery C is based on checkpoint `32dd7b3b409f62e59e8479fdd44d2a5c178c7036`. AI coding tools assisted implementation, testing, documentation and analysis in the documented workflow; the reported official results come from recorded SDK output. The complete extent of AI assistance in earlier work is not independently established.
+
+The project uses [GTSAM](https://gtsam.org/), [SciPy](https://scipy.org/), [OpenCV](https://opencv.org/), and the course SDK; methods include [SIFT](https://doi.org/10.1023/B:VISI.0000029664.99615.94), [VLAD](https://doi.org/10.1109/CVPR.2010.5539969), robust pose-graph optimization, and Dijkstra graph search. These are established methods, not claims of invention. Redistribution of other course datasets or recordings requires the appropriate authorization.

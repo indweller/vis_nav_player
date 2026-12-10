@@ -147,6 +147,7 @@ class MapAgent(Agent):
         config: Config | None = None,
         goal_override: Pose | None = None,
         rebuild: bool = False,
+        solver: str = "scipy",
     ) -> None:
         """``config``: the tuning parameters (``Config()`` if None).
         ``goal_override``: a goal pose in the map frame, used instead of ``find_goal``.
@@ -173,7 +174,7 @@ class MapAgent(Agent):
                 (self.root / name).unlink(missing_ok=True)
         t = time.perf_counter()
         self.store, self.routes = frozen_map.get(
-            self.root, self.camera_dict, self.floor, rebuild=rebuild
+            self.root, self.camera_dict, self.floor, rebuild=rebuild, solver=solver
         )
         self.timings["map load/build"] = time.perf_counter() - t
         t = time.perf_counter()

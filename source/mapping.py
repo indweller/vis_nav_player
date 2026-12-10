@@ -459,7 +459,68 @@ def optimise(
     return result.x.reshape(n, 3)
 
 
-def solve(tracked: list[Tracked], starts: list[Pose], closures: list[Closure]) -> list[np.ndarray]:
+def optimise_gtsam(initial, edges, measured, sigma, anchors, anchor_poses, *, diagnostics=None):
+    """Teammate's Pose2/LM formulation; factor-wise Huber differs from SciPy's loss."""
+    try:
+        import gtsam
+    except ImportError as error:
+        raise RuntimeError(
+            "GTSAM is unavailable; install with uv sync --locked --extra gtsam"
+        ) from error
+
+    graph = gtsam.NonlinearFactorGraph()
+    huber = gtsam.noiseModel.mEstimator.Huber.Create(HUBER_SCALE)
+    for (i, j), (x, y, yaw), (sm, sa) in zip(edges, measured, sigma, strict=True):
+        noise = gtsam.noiseModel.Robust.Create(
+            huber, gtsam.noiseModel.Diagonal.Sigmas(np.array([sm, sm, sa]))
+        )
+        graph.add(gtsam.BetweenFactorPose2(int(i), int(j), gtsam.Pose2(x, y, yaw), noise))
+    prior = gtsam.noiseModel.Diagonal.Sigmas(
+        np.array([START_SIGMA_M, START_SIGMA_M, math.radians(START_SIGMA_DEG)])
+    )
+    for k, pose in zip(anchors, anchor_poses, strict=True):
+        graph.add(gtsam.PriorFactorPose2(int(k), gtsam.Pose2(*pose), prior))
+    values = gtsam.Values()
+    for k, pose in enumerate(initial):
+        values.insert(k, gtsam.Pose2(*pose))
+    params = gtsam.LevenbergMarquardtParams()
+    params.setVerbosityLM("SUMMARY")
+    before = graph.error(values)
+    optimizer = gtsam.LevenbergMarquardtOptimizer(graph, values, params)
+    result = optimizer.optimize()
+    after = graph.error(result)
+    iterations = int(optimizer.iterations())
+    max_iterations = int(params.getMaxIterations())
+    if diagnostics is not None:
+        diagnostics.update(
+            initial_error=float(before),
+            final_error=float(after),
+            iterations=iterations,
+            max_iterations=max_iterations,
+            status="optimizer returned; detailed termination reason unavailable",
+        )
+    if not np.isfinite(after) or after > before + 1e-8 * max(1.0, abs(before)):
+        raise RuntimeError(
+            f"GTSAM optimization failed: initial error {before}, final error {after}"
+        )
+    if iterations >= max_iterations:
+        raise RuntimeError(f"GTSAM reached its iteration limit ({max_iterations}); inspect output")
+    out = np.array(
+        [[p.x(), p.y(), p.theta()] for p in (result.atPose2(k) for k in range(len(initial)))]
+    )
+    if not np.isfinite(out).all():
+        raise RuntimeError("GTSAM returned non-finite poses")
+    out[:, 2] = initial[:, 2] + wrap(out[:, 2] - initial[:, 2])
+    print(f"GTSAM LM: initial error={before:.9g}, final error={after:.9g}", flush=True)
+    return out
+
+
+SOLVERS = {"scipy": optimise, "gtsam": optimise_gtsam}
+
+
+def solve(
+    tracked: list[Tracked], starts: list[Pose], closures: list[Closure], *, solver: str = "scipy"
+) -> list[np.ndarray]:
     """Per route, the node poses optimised with ``closures``."""
     sizes = [len(t.nodes) for t in tracked]
     first = np.concatenate([[0], np.cumsum(sizes)])
@@ -476,7 +537,7 @@ def solve(tracked: list[Tracked], starts: list[Pose], closures: list[Closure]) -
         edges.append((first[c.a[0]] + c.a[1] // NODE_EVERY, first[c.b[0]] + c.b[1] // NODE_EVERY))
         measured.append(c.pose)
         sigma.append((CLOSURE_SIGMA_M, math.radians(CLOSURE_SIGMA_DEG)))
-    solved = optimise(
+    solved = SOLVERS[solver](
         initial,
         np.array(edges),
         np.array(measured),
@@ -503,19 +564,19 @@ def consistent(
 
 
 def solve_rounds(
-    tracked: list[Tracked], starts: list[Pose], closures: list[Closure]
+    tracked: list[Tracked], starts: list[Pose], closures: list[Closure], *, solver: str = "scipy"
 ) -> tuple[list[np.ndarray], list[Closure]]:
     """The node poses and the closures kept: those within PRE_GATE_M / _DEG of the dead
     reckoning, then solved and filtered by ``consistent`` for up to ROUNDS rounds."""
     dead_reckoned = [t.poses[::NODE_EVERY] for t in tracked]
     kept = [c for c in closures if consistent(c, dead_reckoned, PRE_GATE_M, PRE_GATE_DEG)]
     for _ in range(ROUNDS):
-        poses = solve(tracked, starts, kept)
+        poses = solve(tracked, starts, kept, solver=solver)
         agreeing = [c for c in kept if consistent(c, poses)]
         if len(agreeing) == len(kept):
             return poses, kept
         kept = agreeing
-    return solve(tracked, starts, kept), kept
+    return solve(tracked, starts, kept, solver=solver), kept
 
 
 def corrected_frame_poses(dead: np.ndarray, nodes: np.ndarray) -> np.ndarray:
@@ -558,6 +619,7 @@ def build(
     floor: FloorMask | None = None,
     *,
     variants: Sequence[str] = ("odom", "graph"),
+    solver: str = "scipy",
 ) -> MapResult:
     """The maps of ``variants`` ("odom", "graph") from the exploration ``routes``."""
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + HORIZON_SHIFT_PX})
@@ -598,7 +660,7 @@ def build(
     if "graph" in variants:
         closures, result.candidates, result.codebook = find_closures(tracked, timer)
         with timer.stage("optimise"):
-            poses, kept = solve_rounds(tracked, starts, closures)
+            poses, kept = solve_rounds(tracked, starts, closures, solver=solver)
             for c in kept:
                 c.accepted = True
         with timer.stage("grid"):

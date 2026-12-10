@@ -26,3 +26,6 @@ results/
 /tools/recovery_checkpoint/metadata/
 /tools/recovery_checkpoint/episodes/
 /tools/recovery_checkpoint/traces/
+
+# Downloaded release bundles, never ordinary Git history
+/artifacts/cache/

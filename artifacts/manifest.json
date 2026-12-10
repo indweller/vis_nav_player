@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "profiles": {
+    "actual_gtsam": {
+      "bundle": "actual_gtsam.tar",
+      "cache_sha256": {
+        "links.npz": "814fcc60026974a622349b6846af8266e6463b69290fa704981bab1d1c015fd3",
+        "map_graph.npz": "9159d9825813155147eaf5c60016fdd634278a415c8ab186a08cae1c903f96f8",
+        "motion.json": "00a3fb8c2f589ccb4096878a867fe1b93525bac0e9ce3540f4fa004e1395aab6",
+        "points_r0.npz": "3a73884e243923f5c97ec132740f633a1bf45f145c36042642f4c960cdf3ed04",
+        "points_r1.npz": "b6b1964bfebc216ec5f5a2da46768114902b93b980c73dca61606fad5917ea21",
+        "points_r2.npz": "25a56b08693a53e47efbc4a70edb0f3c6f27b7389ff1a324f4ff95519dfef80d",
+        "sift_r0.npz": "740c0d776ddc698a17f2c8faeaad38fda58ff8642e43b69c7e48cc44eb8f1f64",
+        "sift_r1.npz": "252979198fdb4c85ddba6751e978431aa9d73c1b08071bbb8aacb65f9be2435a",
+        "sift_r2.npz": "52615f9767e956ebc2206d3bf41441575716c7417dd92d004c3d8f8b29e5f6cf"
+      },
+      "challenge_id": "8869523a7415",
+      "counts": [
+        9076,
+        8989,
+        9695
+      ],
+      "floor_mask_sha256": "1207c6c64913c4f9975e27eb47455b60723813a20040830232140e4e9b317827",
+      "grid_shape": [
+        312,
+        312
+      ],
+      "historical_commit": "32dd7b3b409f62e59e8479fdd44d2a5c178c7036",
+      "input_inventory": "inventories/actual.json",
+      "input_inventory_sha256": "b479d454a120c6fc13168cb08d7609b38c26a7ec01767071d98aff10a1a7be8c",
+      "solver": "gtsam"
+    },
+    "practice_gtsam": {
+      "bundle": "practice_gtsam.tar",
+      "cache_sha256": {
+        "links.npz": "8c441be67a4b12b1bb9093348e11be0460c03a814efe59a662cbf034ef13e679",
+        "map_graph.npz": "2c66b3470493cc56f4db164493a360050ab5c2ab69c895210f5632e3cd19d4ad",
+        "motion.json": "c0fa3d9511f40b4f841d08da598f6ad0875e936d7ec2b86baec35ec93115ae8a",
+        "points_r0.npz": "a19869ce1f961a3e3612c766ac9d7adca6545e7b415650f9765ae920d329e6b0",
+        "points_r2.npz": "2b6aeb5b646fd2ed7c3fa4c86eb612b3722ed4f0dc7768e993cda3246e15c2d0",
+        "sift_r0.npz": "cffa7fb06309079f41a2524bebe158a504392b14e94fe5ada1827eb3e69afd69",
+        "sift_r1.npz": "ec757b2f6decb41b379ae9eb4891ffd5330e518c59046ad57a12d1f6e1e166f4",
+        "sift_r2.npz": "60918d7080ecbe7748ad4d3a410ac5e793a58868c0198a2d798286a398e044cf"
+      },
+      "challenge_id": "fa948e96c322",
+      "counts": [
+        6943,
+        8318,
+        11832
+      ],
+      "floor_mask_sha256": "1207c6c64913c4f9975e27eb47455b60723813a20040830232140e4e9b317827",
+      "grid_shape": [
+        320,
+        320
+      ],
+      "historical_commit": "32dd7b3b409f62e59e8479fdd44d2a5c178c7036",
+      "input_inventory": "inventories/practice.json",
+      "input_inventory_sha256": "d19d228d524d9dacd38f577f32d5fe424dbd7afb9c3b2d70c5a32dce21312280",
+      "solver": "gtsam"
+    },
+    "practice_scipy": {
+      "bundle": "practice_scipy.tar",
+      "cache_sha256": {
+        "links.npz": "c20badd9fac9c8f041327a79d99964b03f486943b9700c404ed219cc8ca96331",
+        "map_graph.npz": "6eddffc6e88cdcc245263b6ef6dc97de64e131ff0ae897fbb851ff0243c5df54",
+        "motion.json": "c0fa3d9511f40b4f841d08da598f6ad0875e936d7ec2b86baec35ec93115ae8a",
+        "points_r0.npz": "abaf660845e3b924786ce5bf75397af6291c3e6a1ee56d11f840849f508c108e",
+        "points_r2.npz": "b4882c1a6bbe5f23936a7952c3ec089b773183aaf63166cd75af628905a851f4",
+        "sift_r0.npz": "c165afb31b1ce6f0a73b6f9c3a642141fb316f627d4d32954fd73b0d746c849e",
+        "sift_r1.npz": "3a02d19952f6d574dc664ea52cb3cd52709921acf1be43ddbf700bffbdc764a1",
+        "sift_r2.npz": "4064a3e8c9759254154c23f9fd0cdc82372f3ce2042289ee2684d3d7fe53d76b"
+      },
+      "challenge_id": "fa948e96c322",
+      "counts": [
+        6943,
+        8318,
+        11832
+      ],
+      "floor_mask_sha256": "1207c6c64913c4f9975e27eb47455b60723813a20040830232140e4e9b317827",
+      "grid_shape": [
+        318,
+        318
+      ],
+      "historical_commit": "32dd7b3b409f62e59e8479fdd44d2a5c178c7036",
+      "input_inventory": "inventories/practice.json",
+      "input_inventory_sha256": "d19d228d524d9dacd38f577f32d5fe424dbd7afb9c3b2d70c5a32dce21312280",
+      "solver": "scipy"
+    }
+  }
+}

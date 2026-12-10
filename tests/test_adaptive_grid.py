@@ -36,7 +36,7 @@ def test_fresh_mapping_freeze_and_load_use_adaptive_grid(tmp_path, monkeypatch):
     monkeypatch.setattr(
         mapping, "find_closures", lambda *args: ([], 0, np.zeros((2, 128), np.float32))
     )
-    monkeypatch.setattr(mapping, "solve_rounds", lambda *args: ([dead[::5]], []))
+    monkeypatch.setattr(mapping, "solve_rounds", lambda *args, **kwargs: ([dead[::5]], []))
     floor = geometry.FloorMask()
     path = tmp_path / "map_graph.npz"
     frozen_map.freeze(routes, dict(geometry.CAMERA), floor, path)
