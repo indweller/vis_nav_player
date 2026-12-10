@@ -30,7 +30,7 @@ Practice conditions and goals may differ; this is not a controlled comparison of
 
 ![Actual hosted route](docs/figures/04_actual_hosted_trajectory.png)
 
-## Install and retrieve maps
+## Install and retrieve the lightweight maps
 
 Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The validated environment used macOS arm64, Python 3.12.14, SDK 0.7.5, NumPy 2.5.2, SciPy 1.18.1 and GTSAM 4.3.0. Installation may contact package indexes, including the SDK index; the offline checks below do not contact the challenge server.
 
@@ -38,23 +38,26 @@ Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The validated environment 
 git clone --branch stavan https://github.com/indweller/vis_nav_player.git
 cd vis_nav_player
 uv sync --locked --extra gtsam
-mkdir -p data artifacts/cache
+mkdir -p data
 cp artifacts/floor_mask.npz data/floor_mask.npz
 ```
 
-Download the desired `practice_gtsam.tar`, `actual_gtsam.tar`, and optionally `practice_scipy.tar` from [release v41x41-artifacts-1](https://github.com/indweller/vis_nav_player/releases/tag/v41x41-artifacts-1). From the directory containing the archives:
+The compact derived maps and graphs are already in `artifacts/exports/`. Alternatively, download the [lightweight map archive](https://github.com/indweller/vis_nav_player/releases/download/v41x41-artifacts-1/41x41_map_geometry.tar.gz), verify its published checksum, and extract it:
 
 ```sh
-shasum -a 256 -c /path/to/vis_nav_player/artifacts/SHA256SUMS
-# Or check each downloaded file against its line in SHA256SUMS.
-tar -xf practice_gtsam.tar -C /path/to/vis_nav_player/artifacts/cache
-tar -xf actual_gtsam.tar -C /path/to/vis_nav_player/artifacts/cache
-# Optional: tar -xf practice_scipy.tar -C /path/to/vis_nav_player/artifacts/cache
+curl -L -O https://github.com/indweller/vis_nav_player/releases/download/v41x41-artifacts-1/41x41_map_geometry.tar.gz
+shasum -a 256 -c artifacts/SHA256SUMS
+mkdir -p map_exports
+tar -xzf 41x41_map_geometry.tar.gz -C map_exports
 ```
 
-`SHA256SUMS` checks all three files; if only one is downloaded, check it against its corresponding line. Each archive contains only runtime caches. It does **not** contain raw exploration images or target photographs. Obtain those separately through an authorized channel and arrange them as `data/datasets/fa948e96c322/{traj_0,traj_1,traj_2,target.jpg}` and `data/datasets/8869523a7415/{traj_0,traj_1,traj_2,target.jpg}`. Each trajectory includes its original metadata and images. The launcher validates every input and cache hash, including challenge identity, camera, grid geometry, bounds and solver; a different dataset is rejected. Override these locations with `VIS_NAV_DATA_ROOT` and `VIS_NAV_ASSET_ROOT` if necessary. It creates an independent writable per-run copy; allow enough space for the inputs and caches plus a 2 GiB margin. Source input images and existing bundles are not written.
+The approximately 6 MB archive includes occupancy grids and their adaptive bounds, optimized poses for every exploration frame, camera metadata, planning graphs, link verification, motion calibration, pose-graph constraints, estimated goals and routes. The actual GTSAM grid is 312×312 with 5,553 graph nodes; practice GTSAM is 320×320 with 5,420 nodes; the original practice SciPy grid is 318×318. Archive `MANIFEST.json` records per-file checksums and provenance. `artifacts/manifest.json` and `artifacts/inventories/` retain fingerprints of the original datasets and complete caches.
 
-`artifacts/manifest.json` contains challenge IDs, historical source checkpoint, solver, dimensions, counts and per-file SHA-256 values; `artifacts/inventories/` records input fingerprints. Portable small arrays, graphs, goal candidates and routes are in `artifacts/exports/`. The actual map is 312×312 with 5,553 graph nodes; the practice GTSAM map is 320×320 with 5,420 nodes. The original practice SciPy grid is 318×318. Raw data and complete hosted camera recordings are intentionally not distributed; a selected actual frame is included for the authorized dashboard figure. Reproducing every recorded action requires the full authorized recording.
+**The archive is for inspection, visualization and analysis; it is not a complete runtime frozen map.** It deliberately omits exploration images, route metadata files, target photographs, SIFT features, VLAD descriptors and their codebooks. The existing `FrozenMap` loader and hosted launcher require the omitted visual data and cannot load `map_geometry.npz` as a runtime cache. The figures can be regenerated from the checked-in lightweight artifacts and selected authorized camera frame without the raw dataset.
+
+To run the exact validated hosted configuration, separately obtain the original raw dataset and the full matching caches via an authorized private transfer. Arrange raw data as `data/datasets/fa948e96c322/{traj_0,traj_1,traj_2,target.jpg}` and `data/datasets/8869523a7415/{traj_0,traj_1,traj_2,target.jpg}`; put the exact matching runtime cache files under `artifacts/cache/practice_scipy/`, `artifacts/cache/practice_gtsam/` or `artifacts/cache/actual_gtsam/`. `artifacts/manifest.json` lists the required files and SHA-256 values. Override roots with `VIS_NAV_DATA_ROOT` and `VIS_NAV_ASSET_ROOT`. The launcher refuses missing or mismatched inputs and makes an independent writable run copy; allow space for the inputs and caches plus a 2 GiB margin. The full runtime caches are not published in the release.
+
+A fresh offline reconstruction can instead create a new full map from separately authorized raw data, including the omitted visual features. A new reconstruction is not guaranteed to reproduce the original cache bytes. The strict hosted launcher accepts only the recorded cache fingerprints, so a freshly reconstructed map that differs will be rejected rather than silently substituted.
 
 ## Offline checks and mapping
 
@@ -68,7 +71,7 @@ uv run --offline --no-sync python tools/hosted_manual/launch.py --offline-check 
 uv run --offline --no-sync python tools/make_presentation_figures.py
 ```
 
-The actual offline check copies and hashes the complete dataset and cache, loads the map without rebuilding, reruns goal localization and checks the recorded graph and route. It can take time and needs disk space. The tests for complete historical recording playback are skipped unless those private inputs are supplied. The command excludes simulator-rendering tests; in the publication environment the simulator reported that no compatible graphics adapter was available. A separate test that may create a session is also excluded.
+When the separately obtained full original runtime caches are available, the actual offline check copies and hashes the complete dataset and cache, loads the map without rebuilding, reruns goal localization and checks the recorded graph and route. It can take time and needs disk space. The tests for complete historical recording playback are skipped unless those private inputs are supplied. The command excludes simulator-rendering tests; in the publication environment the simulator reported that no compatible graphics adapter was available. A separate test that may create a session is also excluded.
 
 To build a **new** independent map from authorized data (a computationally expensive operation, no server):
 

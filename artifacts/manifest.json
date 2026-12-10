@@ -86,5 +86,6 @@
       "input_inventory_sha256": "d19d228d524d9dacd38f577f32d5fe424dbd7afb9c3b2d70c5a32dce21312280",
       "solver": "scipy"
     }
-  }
+  },
+  "runtime_cache_distribution": "Private transfer only; the public geometry archive omits SIFT and VLAD."
 }
