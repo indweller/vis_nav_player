@@ -5,6 +5,8 @@ Perception. A robot is placed in a maze it has explored before. The agent gets i
 photos of the goal and an exploration dataset. It picks each move and checks in when it thinks it has
 arrived. Runs are scored on distance to the goal (≤ 0.2 m), heading (≤ 30°) and path length (SPL).
 
+The ORB-SLAM3 map and agent, an alternative to the frozen SIFT map, are described in [source/orbslam_nav/README.md](source/orbslam_nav/README.md).
+
 Course tutorial: <https://visual-navigation-challenge.ai4ce.dev/>
 
 ## Status
