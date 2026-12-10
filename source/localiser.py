@@ -2,9 +2,10 @@
 Online localisation on the frozen map, without ground truth: the pose ``(x, y, yaw)`` in the map
 frame and its uncertainty ``sigma_m``, from the camera frames and the actions taken.
 
-Each tick the pose is predicted by visual odometry against the previous frame (where that fails,
-the median of the run's own visual odometry steps of the action once there are ONLINE_MIN, else
-its calibrated mean motion) and snapped to the maze's axes, and sigma grows. Every
+Each tick the pose is predicted by visual odometry against the previous frame (or by the motion
+another odometry supplied, ORB-SLAM3's, when it is within ``orb_gate`` of the action's; where
+that fails, the median of the run's own visual odometry steps of the action once there are
+ONLINE_MIN, else its calibrated mean motion) and snapped to the maze's axes, and sigma grows. Every
 ``fix_every`` ticks a fix is tried: the VLAD top-10 of the mapped frames near the estimate,
 reranked by SIFT inliers, and with enough of them the rigid relative pose gives an absolute pose,
 blended with the estimate by their variances. A fix also needs the current frame's wall points to
@@ -62,6 +63,12 @@ LOST_SIGMA_M = 0.5
 GATE_M = 0.3
 HOLD_AGREE_M = 0.1
 HOLD_AGREE_DEG = 7.0
+ORB_DRIFT_M = 0.007
+"""Sigma grows this much on a tick predicted by ORB-SLAM3 odometry: the spread of its step error
+(3.9 mm in dx, 6.0 mm in dy, std of the error against the truth)."""
+ORB_GATE_FACTOR, ORB_GATE_M, ORB_GATE_DEG = 2.0, 0.02, 10.0
+"""An ORB step is refused when its translation exceeds ORB_GATE_FACTOR times the action's
+calibrated motion plus ORB_GATE_M, or its yaw the action's plus ORB_GATE_DEG degrees."""
 HOLD_TICKS = 20
 """A held fix is dropped when no fix confirms it within this many ticks."""
 GREY_SIZE = (40, 30)
@@ -69,6 +76,13 @@ GREY_SIZE = (40, 30)
 ONLINE_MIN = 20
 """Successful visual odometry steps of an action before the online median replaces the
 calibrated motion."""
+
+
+def orb_gate(step: Pose, expected: tuple[float, float, float]) -> bool:
+    """Whether an ORB-SLAM3 odometry ``step`` is within the gate of the ``expected`` motion."""
+    return math.hypot(step[0], step[1]) <= (
+        ORB_GATE_FACTOR * math.hypot(expected[0], expected[1]) + ORB_GATE_M
+    ) and abs(step[2]) <= abs(expected[2]) + math.radians(ORB_GATE_DEG)
 
 
 def grey_small(frame: np.ndarray) -> np.ndarray:
@@ -130,7 +144,13 @@ class Localiser:
         self.grey_diff = math.nan
         """The grey difference of the latest frame to the one before (NaN: none)."""
         self.source: str | None = None
-        """How the latest step came: "vo", "calibrated" or "online" (None: no step)."""
+        """How the latest step came: "orb", "vo", "calibrated" or "online" (None: no step)."""
+        self.supplied: tuple[float, float, float] | None = None
+        """The motion since the previous frame from another odometry (ORB-SLAM3), for the next
+        ``step`` to predict with when it passes ``orb_gate``, else visual odometry as usual; the
+        step clears it."""
+        self.orb_rejected = 0
+        """Supplied motions the gate refused."""
         self.sift = cv2.SIFT_create()
         self.rng = np.random.default_rng(0)
         self.pose: Pose = (0.0, 0.0, 0.0)
@@ -161,8 +181,9 @@ class Localiser:
         self.source = None
         self.ticks += 1
         self.since_fix += 1
+        supplied, self.supplied = self.supplied, None
         if self.previous is not None:
-            self._predict(self.previous, view, action)
+            self._predict(self.previous, view, action, supplied)
         self.previous = view
 
         jump, status, rejected = 0.0, None, 0
@@ -227,12 +248,23 @@ class Localiser:
         self.counts["held"] += 1
         return "held", 0.0, dropped
 
-    def _predict(self, previous, view, action: str | None) -> None:
-        step = visual_odometry(previous, view, self.rng)
-        if step is not None and not mapping.plausible(step):
-            step = None
+    def _predict(self, previous, view, action: str | None, supplied=None) -> None:
+        drift = DRIFT_M
+        step = None
+        if supplied is not None:
+            expected = self.motion.get(action) if action else None
+            expected = (expected["dx"], expected["dy"], expected["dyaw"]) if expected else (0, 0, 0)
+            if orb_gate(supplied, expected):
+                step, self.source, drift = supplied, "orb", ORB_DRIFT_M
+            else:
+                self.orb_rejected += 1
+        if step is None:
+            step = visual_odometry(previous, view, self.rng)
+            if step is not None and not mapping.plausible(step):
+                step = None
+            if step is not None:
+                self.source = "vo"
         if step is not None:
-            self.source = "vo"
             if action:
                 self.samples.setdefault(action, []).append(step)
         else:
@@ -242,7 +274,7 @@ class Localiser:
         if confidence >= MANHATTAN_CONFIDENCE:
             yaw = snap(yaw, manhattan)
         self.pose = (x, y, yaw)
-        self.sigma += DRIFT_M
+        self.sigma += drift
 
     def online(self, action: str) -> tuple[float, float, float] | None:
         """The median of the successful visual odometry steps of ``action`` this run (each of
