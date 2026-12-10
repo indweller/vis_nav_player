@@ -2019,6 +2019,60 @@ wheels = [
 ]
 
 [[package]]
+name = "pyceres"
+version = "2.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/6c/e3ab0eefeb4d0e20c14352c25b5c345ba5180b87c783105b6d11e79aa82c/pyceres-2.6-cp310-cp310-macosx_14_0_arm64.whl", hash = "sha256:772a9f55b4023e5760967f8a59eee4ea6f481fb0d9229078c8e03eb3e6d59227", size = 2413794, upload-time = "2025-11-05T12:35:52.94Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/73/df74d79be508b3ade3d9f655b3ec4f646c187c63319d71d7a87febe55eb8/pyceres-2.6-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3297e2eb1f1ea7fca4875ac230c69f9393911bee9fca1ff38b8657e05e404eef", size = 4930324, upload-time = "2025-11-05T12:35:55.143Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/5c/e1faacb0e99475f16ff347ac29ce5b786968d94b89faee6ea50b4ebc3473/pyceres-2.6-cp310-cp310-win_amd64.whl", hash = "sha256:4ef98dd62b52c2925c425065c282f63e17a97eab322ae95d68d1fa88fc6359ca", size = 8453605, upload-time = "2025-11-05T12:35:57.228Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/a3/9519766129c8876f158ec4a8b8d65d1ae9ec03ac97c5cdd621b34d4f0331/pyceres-2.6-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:078ee92e6e9d98a20c030b52396248c41499ed5159342a9163cdfc2ab40e49c0", size = 2414855, upload-time = "2025-11-05T12:35:59.668Z" },
+    { url = "https://files.pythonhosted.org/packages/95/83/53617e96fca87bf01b8d27f9ab51b03c7ff5828cbed1102952c69b4eafbc/pyceres-2.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:294b16310be0f3024eb1c592d8df86bbb227b1443008a51cf01c47ac7c9d3eb2", size = 4931387, upload-time = "2025-11-05T12:36:02.389Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/07/f4fb0fb6fa43a986cae009b3dae5ad6e5929786d7528dbdf92429e83c46f/pyceres-2.6-cp311-cp311-win_amd64.whl", hash = "sha256:66e8b8a69c926a01ae59f7aabf3812b1d8496434e22e064b23006335f3913084", size = 8454404, upload-time = "2025-11-05T12:36:04.361Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/a7/bc1aaea0a2e06b35f1b856c95e0a392719d1395488e36ff87066dba09cc4/pyceres-2.6-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:8ef9014f84b31dbf94936f11964411f67e9cc1733aca8ff38fda079b890adfa7", size = 2420210, upload-time = "2025-11-05T12:36:06.482Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/6d/bea6219072d8d86a5f11f6f61c588780be0bbd5aca1221fc8ad646bcba73/pyceres-2.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:284204c5303c582dc3918f43288e7b78bfc674a01e5561b252298a2d133ad14d", size = 4933829, upload-time = "2025-11-05T12:36:08.241Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/4c/2291a63a81ddfa306ee18d57156a458758953933212f224ea3a7bb6b036c/pyceres-2.6-cp312-cp312-win_amd64.whl", hash = "sha256:c7e24463365778f423c34cd0e06ce57634a2e26da16935eec094c72263520493", size = 8457845, upload-time = "2025-11-05T12:36:09.956Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/6d/9e55d8f6b1c504b2a5ac8220aa979e4d2c209be680a67cccb8e729cca34e/pyceres-2.6-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:8561fe1e520171499a606ca500baa5d3f90012dd264e9696fdd87126bed9378d", size = 2420311, upload-time = "2025-11-05T12:36:12.29Z" },
+    { url = "https://files.pythonhosted.org/packages/49/9a/17e371fbcbe29f1041a7014630bb7ff03c87215240b14362fe7e57bdef40/pyceres-2.6-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f5a408a205a690431190b21a4448130c67b838b14dfd459cee22361a06060a1f", size = 4933511, upload-time = "2025-11-05T12:36:14.367Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/32/7588f22cc526abdef03414648eb7bedff5bd5353627f5646f988c2129687/pyceres-2.6-cp313-cp313-win_amd64.whl", hash = "sha256:c8da59494f317f38d8f7c3e980052997f4d5b01d456e440d964a38d09a26bdea", size = 8457867, upload-time = "2025-11-05T12:36:16.084Z" },
+    { url = "https://files.pythonhosted.org/packages/63/89/eaf73a99c4999452e1bb8c9369e477567abc58ff8ece636d20522683157b/pyceres-2.6-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:8759bfe308e2f951a7e1f0752b345856dc276300336bddaea9d35dd86f6d8c16", size = 2422877, upload-time = "2025-11-05T12:36:18.414Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/08/25c45688d04b1a474ffba4726f219947afd36e02d925bc3387b4a9073bc1/pyceres-2.6-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0932b7cb21de92823bbc48c7bbb8c8df992c8a43498b99b64ee37293269ef3d0", size = 4934918, upload-time = "2025-11-05T12:36:20.582Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/78/75487ad67101a0c1f2f727fa11020329a43a2ab628f85abbe59937c49c5b/pyceres-2.6-cp314-cp314-win_amd64.whl", hash = "sha256:e89d4d4d6c3507058a751c72b4dd4c59f6742a0a4262845b1ceafff65f943a2c", size = 8634720, upload-time = "2025-11-05T12:36:22.282Z" },
+]
+
+[[package]]
+name = "pycolmap"
+version = "4.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/64/0df767862af0df86021b9c3ab963c66359c9e3ff152c75be0c21d6c27ddf/pycolmap-4.2.1-cp310-cp310-macosx_14_0_arm64.whl", hash = "sha256:a5e55b2f1bae79c0e3cefe47d56d1efff800cb25223d38ec0ef186b6670835c3", size = 20711589, upload-time = "2026-09-29T17:04:12.055Z" },
+    { url = "https://files.pythonhosted.org/packages/54/f7/4a76c54fdcb33cfff809f7718210d396a15c0cd01bcd4d3b0ef7f723c6cc/pycolmap-4.2.1-cp310-cp310-manylinux_2_28_x86_64.whl", hash = "sha256:5fb7c4100af76efb077cd0da3c78b3e5289a70de6131da0d816ad45e2e69d007", size = 38174040, upload-time = "2026-09-29T17:04:16.672Z" },
+    { url = "https://files.pythonhosted.org/packages/23/2b/6d18a22d59f88c315fc993c93136ce3b675c0bc35ad09ff7dc19b1ccc5e4/pycolmap-4.2.1-cp310-cp310-win_amd64.whl", hash = "sha256:ec6642d8ec11bb1dfeb9b6ed552a650c248ceb8887a0e8825be42cac27cf38ca", size = 23957424, upload-time = "2026-09-29T17:04:19.901Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/87/0ea99959c82ad918e2f4bd4bc41b2f97d3d061a83b267a2e3b8477171e69/pycolmap-4.2.1-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:73204e55c75ab637231d4ca559153d658ec7eda9dec39a1aacad96fbc0300cb9", size = 20715097, upload-time = "2026-09-29T17:04:22.759Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/b3/a8427abf840e4455611d7be99a47ddf1aab68f96b874ee0706c7e6d128bc/pycolmap-4.2.1-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:7627f0bab5746d04d94f91fec0dcb4b8ae0d5592853ab7b549cbd7dd021dd90f", size = 38173037, upload-time = "2026-09-29T17:04:25.932Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/48/ca4793173198767e8e73757797346ac71e4a42d1ec5399cdf058cf5b4e22/pycolmap-4.2.1-cp311-cp311-win_amd64.whl", hash = "sha256:9db2c0fef05cf0f9ac981a30c62a01d6bd9c67dab0fbe60a0045ff968180752e", size = 23960818, upload-time = "2026-09-29T17:04:28.727Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/1c/a3a80bb2a2b705b2e94074498fcd8a9de031f16a14fedaeb9a3628e7abb0/pycolmap-4.2.1-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:1cacb57103909bb0adec666b06122add8ea8024682d83fc5903145e01297f243", size = 20785309, upload-time = "2026-09-29T17:04:33.333Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/9a/a76e54e33730eceecb5da7eca38ad939cd6c69633339b3a53cf7299f7ea9/pycolmap-4.2.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:711cef7bd0d30326a5d75967043371c98667f24db305b8cd5cd19339d02a7073", size = 38191187, upload-time = "2026-09-29T17:04:38.813Z" },
+    { url = "https://files.pythonhosted.org/packages/80/ab/bc60b841c8be56354bfad1b4c7b1f9b15ba92e4f2285f394b3a5dbaa27c7/pycolmap-4.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:b6a562b33bcbf0757c7b28c33b9166e095fa5451f9a4b38236018cf8a8d49380", size = 23973043, upload-time = "2026-09-29T17:04:42.469Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/33/37c56b31f8678e12453f82f661f587d62c7d1dd14884a75afc2026194ac4/pycolmap-4.2.1-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:a9bcc24a5980f34293f899d5bff2c0abfe4e33d9a73c54b7d2c748c224d20659", size = 20785214, upload-time = "2026-09-29T17:04:46.01Z" },
+    { url = "https://files.pythonhosted.org/packages/93/e0/80777090908de12600f6179cde9f52e246e07fa6223a2efe1d890a2ae69a/pycolmap-4.2.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:e5cc476b6cf787b49b644b802a1790db3cb074039e903eb91197740e60f296c9", size = 38190144, upload-time = "2026-09-29T17:04:50.373Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/bb/f3c05e127281989ca7bb792a1acdbe788757d8cf2b029caad14288c001b4/pycolmap-4.2.1-cp313-cp313-win_amd64.whl", hash = "sha256:2aa586acd21154ed92c1d674d5da9b1b05e1dd9e2156627caf0ae42278423f02", size = 23974670, upload-time = "2026-09-29T17:04:54.394Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/af/d4595d1551ddb15b34180205fa2b2ffa77007de15114a7354ec41bc78da7/pycolmap-4.2.1-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:19a07d12d0e8a08f072d61161abed3898c96d618c3806c748b9e90c0f134e7bd", size = 20801481, upload-time = "2026-09-29T17:04:58.587Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/98/4dfb5f6a977376fa409d557d9c8df4c44c3e6398666a1dd9586a529068cf/pycolmap-4.2.1-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:7fe254ce4d810d3dfc1602fcf6773fc588778e44c54dfa9886266cfecf10d8c1", size = 38201358, upload-time = "2026-09-29T17:05:04.077Z" },
+    { url = "https://files.pythonhosted.org/packages/26/ed/c6dc48fc07fdbb83e78d2a659c8f97417def4b2e922a064078aa5a2b0428/pycolmap-4.2.1-cp314-cp314-win_amd64.whl", hash = "sha256:db0f5d7f3a90869bbaf798a726a9fac5850e114a3cc317c2ae915698c52316ce", size = 24685176, upload-time = "2026-09-29T17:05:08.477Z" },
+]
+
+[[package]]
 name = "pygame"
 version = "2.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2929,6 +2983,8 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
     { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
     { name = "opencv-python-headless" },
+    { name = "pyceres" },
+    { name = "pycolmap" },
     { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
     { name = "scikit-learn", version = "1.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or (extra == 'group-14-vis-nav-player-rl-cpu' and extra == 'group-14-vis-nav-player-rl-cuda')" },
@@ -2979,6 +3035,8 @@ requires-dist = [
     { name = "networkx", specifier = ">=3.0" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "opencv-python-headless", specifier = ">=4.8" },
+    { name = "pyceres", specifier = ">=2.6" },
+    { name = "pycolmap", specifier = ">=4.0" },
     { name = "scikit-learn", specifier = ">=1.3" },
     { name = "scipy", specifier = ">=1.10" },
     { name = "tqdm", specifier = ">=4.65" },

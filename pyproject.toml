@@ -11,6 +11,8 @@ dependencies = [
     "networkx>=3.0",
     "tqdm>=4.65",
     "scipy>=1.10",
+    "pycolmap>=4.0",
+    "pyceres>=2.6",
 ]
 
 [project.optional-dependencies]
