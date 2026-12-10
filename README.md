@@ -1,148 +1,146 @@
-# Visual Navigation Challenge — vis_nav_player
+# Visual navigation: an ORB-SLAM3 map for the map agent
 
-Fork of the [ai4ce starter kit](https://github.com/ai4ce/vis_nav_player) for NYU ROB-GY 6203 Robot
-Perception. A robot is placed in a maze it has explored before. The agent gets its camera frames, four
-photos of the goal and an exploration dataset. It picks each move and checks in when it thinks it has
-arrived. Runs are scored on distance to the goal (≤ 0.2 m), heading (≤ 30°) and path length (SPL).
+An offline ORB-SLAM3 atlas and a camera-only controller navigate a robot from a starting pose to the pose shown in four target photographs. The atlas is built with ORB-SLAM3 in RGB-D mode from the exploration pictures (the depth is read off each frame, since the recordings have none). The agent is `map_agent.MapAgent`'s navigation (planner, navigator, controller, homing, wall guard) with ORB-SLAM3 in place of the frozen SIFT map: ORB-SLAM3 localises every frame on the atlas, the planner runs over the atlas's keyframes, and the goal is placed on the atlas by the target photos.
 
-The ORB-SLAM3 map and agent, an alternative to the frozen SIFT map, are described in [source/orbslam_nav/README.md](source/orbslam_nav/README.md).
+The exploration data has no ground-truth trajectories. Poses, paths and maps are estimates; the map agent's poses (`map_graph.npz`) are the reference the evaluations use. The map agent itself (`source/map_agent.py`, described in its module docstring) is the frozen-SIFT-map agent this one builds on, and `source/colmap_nav/` on the `colmap` branch is the COLMAP alternative.
 
-Course tutorial: <https://visual-navigation-challenge.ai4ce.dev/>
+## Parts and source map
 
-## Status
+1. **ORB-SLAM3 and its bindings** — `third_party/orbslam3_py/`: ORB-SLAM3 v1.0 (commit `0df83dd`) with opt-in patches and pybind11 bindings (monocular and RGB-D; no viewer). Its README lists the settings and the Python API.
+2. **Depth and frames** — `source/orbslam_nav/depth.py`, `source/orbslam_nav/frames.py`, `source/orbslam_nav/config.py`: the depth image of a frame from the floor mask and the wall ranges of `geometry.ranges`; the planar spawn-frame pose of a camera pose (x = z, y = −x, yaw from the optical axis); the RGB-D settings file and the `System` it opens.
+3. **Atlas** — `source/orbslam_nav/build_map.py`: maps the routes of `data/<id>/traj_*` in order (`change_dataset()` between routes), runs a global bundle adjustment, and writes `orb_atlas<suffix>.osa` and `orb_map<suffix>.npz` (keyframes, map points, the pose of every tracked frame, the route lengths). Only the map of the earliest keyframe (the spawn map) shares the spawn frame. Options: `--serial`, `--offline-loops` (`source/orbslam_nav/revisits.py`), and `source/orbslam_nav/constrained_ba.py` (a post-pass with height, pitch, roll and heading priors).
+4. **Localisation** — `source/orbslam_nav/localiser.py`: the atlas loaded in ORB-SLAM3's localisation mode (or, with `nav_mapping`, in mapping mode); a frame's pose, or the last pose advanced by the action's nominal motion when it is not localised.
+5. **Goal** — `source/orbslam_nav/goal.py`: the four target photos (the goal seen at yaw + 0, 90, 180 and 270°) each give a pose by VLAD retrieval of the exploration frames, SIFT reranking and PnP against the frame's depth; the views that agree vote for the goal (`vote`), else the photos are relocalised on the atlas (`reloc`), else the view with the most inliers.
+6. **Planning** — `source/orbslam_nav/planner.py`, `orb_map_agent.OrbStore`: `planner.PlaceGraph` over the spawn map's keyframes, with the map points' occupancy grid.
+7. **Agent** — `source/orbslam_nav/orb_map_agent.py`: `OrbMapAgent`, with the default localiser (`MapLocaliser`) or the hybrid one, and the run log. `source/orbslam_nav/agent.py` is the earlier keyframe-graph agent.
+8. **Diagnostics** — `source/eval/eval_orb_*.py`.
 
-| Part | State |
-|---|---|
-| Pose-free metric map (`mapping.py`) | **Working, frozen.** Trajectories are within about 0.05–0.2 m of truth. The occupancy grid is noisy. |
-| Goal identification (`goal.py`) | **Working.** The right exploration frame is found, with an accurate relative pose. Map-frame error is dominated by mapping error. |
-| Planning and localisation (`planner.py`, `localiser.py`, `navigator.py`) | **Built, evaluated with an oracle driver.** Online localisation on the frozen map and Dijkstra over a place graph. See `eval_planning.py`. |
-| Map-based agent (`map_agent.py`) | **The agent.** Path follower, wall guard and visual homing on the navigator. On the midterm-like maze (`eval_dev_like.py --seed 10`) it reaches all 10 goals. |
+## Results
 
-The approach: a metric map built from exploration data only (no poses), goal identification in that
-map, then a controller that tracks the robot from the known spawn pose and homes in on the goal.
-The earlier place-recognition agent (`my_agent.py`) and its evaluations are archived in
-`source/legacy/`.
+Hosted runs of `source/orbslam_nav/orb_map_agent.py` (the SDK's scores; each build is `data/<id>/orb_atlas<suffix>.osa`):
 
-## Setup
+| Hosted run | Build | Score | SPL | Steps | Distance / heading error | Notes |
+|---|---|---:|---:|---:|---|---|
+| Practice 41×41 (`fa948e96c322`) | `_a2` | 10/10 | 1.00 | 787 | 0.04 m / 1° | |
+| Practice 41×41 | `_a3` | 0/10 | — | 2,878 | — | |
+| Practice 41×41 | `_a1` | 0/10 | — | 1,761 | — | |
+| Practice 41×41 | `_s1` (`--serial`) | 0/10 | — | 1,161 | — | |
+| Final (`8869523a7415`, attempt 3 of 3, session `c6775ee458d0`) | `_c1` | 0/10 | — | 1,465 | — | a wrong relocalisation at tick 51 shifted the estimate by about 1.7 m |
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync                     # core + dev + local simulator (vis-nav-sim)
+The runs are single trials. Builds of the same recording differ from run to run (ORB-SLAM3's mapping thread is not deterministic): on `fa948e96c322` the frame poses of `_a1` and `_a3` differ from `_a2`'s by a median of 1.1 and 1.2 m after a floor-plane similarity fit, and two builds with the same options (`_s1` and a rebuild) had 35 and 46 loop closures and merges.
+
+Offline checks against the map agent's poses (`source/eval/eval_orb_path_check.py`, local rigid fit on the keyframes near the planned path; pass if the path's 90th-percentile residual is under 0.2 m and the goal differs by less than 0.15 m): none of the builds `_c1`, `_c2`, `_c6` and `_e1` of `8869523a7415` passes. `source/eval/eval_orb_events.py` classifies each loop closure and merge as real or false by the two keyframes' distance and yaw in the map agent's poses: 13 of 35 events of `_s1` are false (over 0.3 m or 20°), 21 of 46 of its rebuild, and 14 of 29 of `_e1`, with no inlier count or neighbour count that separates them cleanly. On synthetic corridor sequences (`source/eval/eval_orb_synthetic.py`) the monocular map scale decays (in the in-place-turn sequence S2 it is 0.22 map units per metre in the second straight stretch against 1.6 in the first), while RGB-D keeps it near 1 with the true depth (keyframe ATE 0.012–0.022 m) and with the image depth (0.021–0.034 m); in an open area (S5) RGB-D also degrades.
+
+**Why the runs fail.** The agent takes ORB-SLAM3's pose on the atlas as it comes, so one wrong relocalisation or one bad stretch of the atlas goes straight into its estimate. On the final challenge the log of the `_c1` run shows it: the estimate agreed with the map agent's localiser until tick 51, where ORB-SLAM3 accepted a relocalisation on a wrong place and the estimate jumped by about 1.8 m; for the rest of the run it stayed between about 1.1 and 1.9 m from the map agent's localiser, and 492 of the 1,466 ticks were in ORB-SLAM3's RECENTLY_LOST state. On the practice recording the builds disagree with one another (the frame poses of `_a1` and `_a3` differ from `_a2`'s by a median of 1.1 and 1.2 m, mostly on the right of the maze), so the same agent succeeds on one build and fails on the others.
+
+## Install
+
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The bindings are compiled from `third_party/orbslam3_py`, which needs a C++14 compiler, CMake, Eigen3 (3.3 or later), OpenCV 4, Boost.Serialization and OpenSSL. On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential cmake libeigen3-dev libopencv-dev libboost-serialization-dev libssl-dev
+uv sync --extra gtsam --group orbslam-py
 ```
 
-`uv sync` installs the project in editable mode with `source/` and `source/eval/` on the path, so
-their modules import each other by name (`import geometry`, `from common import ...`) from any script.
+`--extra gtsam` is the map agent's optional pose-graph backend; `--group orbslam-py` builds and installs the bindings (a few minutes). If the libraries are not system-wide, point `CMAKE_PREFIX_PATH` at their prefix.
 
-Copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`. Every agent also takes
-`--challenge`, `--api-key`, or `--local <seed>` to run on the local simulator (no attempt spent).
+The ORB vocabulary is not in the repository (it is about 145 MB). Download `ORBvoc.txt.tar.gz` from the `Vocabulary` folder of [ORB-SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3) and extract it to `source/orbslam_nav/vocab/ORBvoc.txt` (git ignores that folder):
 
-```bash
-uv run source/map_agent.py --local 7                          # the agent
-uv run source/map_agent.py --test-local --data data/<id>      # build or load the caches, find the goal; no session
-uv run source/keyboard_agent.py --local 7                     # drive by hand
+```sh
+mkdir -p source/orbslam_nav/vocab
+tar -xzf ORBvoc.txt.tar.gz -C source/orbslam_nav/vocab
+```
+
+The floor mask is `data/floor_mask.npz`, as for the map agent. For a hosted run copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`.
+
+## Build an atlas
+
+The recording is `data/<id>/traj_*` with `target.jpg`. The evaluations compare an atlas with the map agent's poses, so first make the map agent's caches (offline, no session):
+
+```sh
+uv run source/map_agent.py --test-local --data data/<id>
+```
+
+Then the atlas:
+
+```sh
+uv run source/orbslam_nav/build_map.py --data data/<id>
+```
+
+This maps the routes with a global bundle adjustment of the final map and writes `orb_atlas.osa` and `orb_map.npz` to `data/<id>/` (it stops if they exist: `--rebuild` redoes them). It took 372 s for 27,760 frames of `8869523a7415`; `--serial` (a frame only when mapping, loop closing and bundle adjustment are idle) took 847 s for 27,093 frames of `fa948e96c322`. `--suffix _x` (or `$ORB_CACHE_SUFFIX`) keeps a variant beside the default: every cache file of an atlas (`orb_atlas`, `orb_map`, `orb_vlad`) carries it, and the tools read the variant of `$ORB_CACHE_SUFFIX`.
+
+## Run the agent
+
+```sh
+# Offline: load the atlas and the planner, place the goal; no session.
+uv run source/orbslam_nav/orb_map_agent.py --test-local --data data/<id>
+# Hosted: connects to the challenge server and spends an attempt.
+uv run source/orbslam_nav/orb_map_agent.py --challenge <id> --data data/<id>
+```
+
+`--atlas-suffix _x` picks a variant. **The hosted command connects to the challenge server and may consume an attempt.** Run `--test-local` first and check the goal: it prints, per target view, the frames retrieved and their inliers, the pose, whether the view is in the group that voted, and which method placed the goal.
+
+Each run is logged (`--no-log` turns it off) to `results/runs/<challenge>/<timestamp>/`: `images/<tick>.png` and `events.jsonl`, `source/map_agent.py`'s row per tick plus the ORB-SLAM3 state, tracked points and map id, where the pose came from (`orb` or `dead_reckoning`; with the hybrid localiser `orb_fix`, `orb_odometry` or `dead_reckoning`), the relocalisation attempted on the frame (candidate keyframes and maps, inliers, accepted), the fix gating's verdict (`accepted`, `held`, `rejected`; the default localiser has no gating and takes every ORB-SLAM3 pose) and the plan's length; and `setup.json`: the atlas and its maps and keyframes, and how the goal was found. `source/eval/eval_orb_runlog.py` reads them.
+
+## Evaluations
+
+All offline. Most compare an atlas with the map agent's poses (`map_graph.npz`, made by `source/map_agent.py --test-local`); a few need a recording with ground truth (`poses.json`).
+
+| Script | What it does |
+|---|---|
+| `source/eval/eval_orb_runlog.py --log <run> --data data/<id> [--slide]` | replays a run log's frames through the map agent's localiser, aligns it to the ORB estimate at the spawn, plots both over time and top-down with the relocalisations, rejected fixes and the goal, and reports when and where they first part by more than 0.2 m |
+| `source/eval/eval_orb_path_check.py --data data/<id> --suffix _c1 _c2` | the atlas against the map agent along the planned path to the goal: residuals, spawn offset and goal difference |
+| `source/eval/eval_orb_frame_fit.py`, `source/eval/eval_orb_overlay.py` | a floor-plane Sim(3) fit of an atlas's frame poses to the map agent's, and plots of builds aligned onto a reference build |
+| `source/eval/eval_orb_events.py --data data/<id> --suffix _s1 --log <log> --out <png>` | each loop closure and merge of a build (`$ORB_SIM3_LOG`) as real or false, with the correction, the inliers and the residual plot |
+| `source/eval/eval_orb_map.py`, `source/eval/eval_orb_offsets.py`, `source/eval/eval_orb_consistency.py` | keyframe error against ground truth, and route-to-route offsets and the frame poses' consistency with the keyframes |
+| `source/eval/eval_orb_cba.py`, `source/eval/eval_orb_heading.py`, `source/eval/eval_orb_reproj.py` | the constrained bundle adjustment before and after, the heading score of keyframe yaws, and the reprojection score of an atlas |
+| `source/eval/eval_orb_revisits.py` | how many true revisits an atlas already links (the headroom of offline loop closing) |
+| `source/eval/eval_orb_goal.py`, `source/eval/eval_orb_agent.py` | goal placement and the agents in the simulator, scored by the challenge's card |
+| `source/eval/eval_orb_synthetic.py` | synthetic corridor sequences S1–S6, monocular against RGB-D with the true and the image depth: the map scale and the keyframe error |
+
+To record a build's events: `ORB_SIM3_LOG=<file> uv run source/orbslam_nav/build_map.py --data data/<id> --suffix _x`.
+
+```sh
 uv run pytest -q && uv run ruff check . && uv run ruff format --check .
 ```
 
-`map_agent.py`'s tuning parameters are its `Config` (`--lookahead-m`, `--turn-tol`, `--max-turn-ticks`,
-`--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`, `--no-stall-recovery`).
-Stall recovery (on by default; `--no-stall-recovery` turns it off): a FORWARD tick is blocked when its
-frame barely differs from the last (`localiser.grey_diff` < 2.0). When 3 of the last 4 FORWARD ticks are
-blocked (not while homing, and not while a wall-guard or recovery move is running) the agent backs up 3
-ticks, turns 45° away from the side with less floor at the nose of the frame and replans. Only a repeat
-(an earlier recovery in the last 300 ticks on the same path edge or within 0.3 m) also keeps that edge out
-of the plans for 300 ticks. After 5 recoveries in 200 ticks it only replans. Each
-recovery is in the run log (`recovery`, `recovery_blocked_edge`) and the HUD.
+`tests/orbslam/` tests the depth, the frames, the goal combination, the constrained bundle adjustment, the odometry's missing cases and the localiser adapters.
 
-It caches the frozen map (`map_graph.npz`), the motion calibration (`motion.json`) and the planner's
-links (`links.npz`) in the data directory. Each cache keeps a fingerprint of the settings it was made
-with and warns when it is stale; `--rebuild` makes all three again.
+## Flags and defaults
 
-## Layout
+The defaults are the final-challenge configuration.
 
-| Path | What it does |
-|---|---|
-| `source/map_agent.py` | `MapAgent`: frozen map + `PlaceGraph` + localiser + navigator; drives toward a waypoint 0.15 m along the path (FORWARD under 12° off, else turns), backs off a wall, recovers from a stall (below), homes in near the goal (turning by the estimate; a goal-view match widens the tolerance from 5° to 8°), and checks in. |
-| `source/geometry.py` | Single-image geometry and poses. A floor mask gives per-column wall ranges and wall points; Manhattan yaw (heading mod 90°); visual odometry (SIFT wall points + rigid RANSAC); VLAD vectors; occupancy map; scan matching; motion calibration; `Pose`, `wrap`, `compose`, `between`. |
-| `source/mapping.py` | Pose-free map from exploration data: visual odometry + Manhattan snap → VLAD/SIFT loop closures → pose graph (robust least squares) → occupancy grid. No poses or simulator used. |
-| `source/frozen_map.py` | Caches a `mapping.build` result in `map_graph.npz` (every frame's pose, grid, VLAD) plus lazily filled SIFT sidecars. |
-| `source/goal.py` | `find_goal`: for each of the 4 views, VLAD top-20 → rerank by SIFT inliers → relative pose → goal pose and heading (−90°·k for view k). |
-| `source/planner.py` | `PlaceGraph` over every 5th mapped frame: route edges plus links within `link_m` (0.25 m) kept only if they cross no occupied grid cell and share ≥ 15 SIFT inliers (cached in `links.npz`); metric + turn cost; Dijkstra `plan`; `Path.cross_track`. |
-| `source/localiser.py` | Online pose on the frozen map: visual odometry + Manhattan snap (the run's own median motion, else the calibration, where VO fails), VLAD/SIFT fixes blended by sigma. A fix beyond max(0.3 m, 3 sigma) is held until the next fix agrees, in the map frame (0.1 m / 7°); global search when lost uses the same confirmation. |
-| `source/navigator.py` | Localise, replan (no path, cross-track, fix jump, periodic), next waypoint. |
-| `source/caches.py` | The settings fingerprints of the three caches. |
-| `source/servo.py` | SIFT yaw offset between two views (bearing-based). |
-| `source/view_map.py` | Plot a frozen map, the goal and the planned path. |
-| `source/cli.py`, `source/paths.py` | Shared CLI and `.env` loading; the repository root. |
-| `source/keyboard_agent.py` | Drive by hand. |
-| `source/eval/` | Evaluations on the local simulator (below). |
-| `source/legacy/` | Archived: the place-recognition agent, the upstream baseline and RL demo, and their evaluations. See its README. |
-| `scripts/` | `baseline.py` records the regression baseline (find_goal poses, map hashes, plan lengths, the seed-10 midterm-like eval) to `results/baseline/baseline.json`; `check_baseline.py` compares the current code with it. |
-| `data/floor_mask.npz` | Floor colour lookup table, fitted on mazes 1–6. |
+| Where | Flag | Default | Effect |
+|---|---|---|---|
+| `source/orbslam_nav/orb_map_agent.py` | `--orb-hybrid` | off | the hybrid localiser: `map_agent`'s localiser (wall view, fix gating) with ORB-SLAM3 odometry (a temporary map) as the prediction and ORB-SLAM3's atlas localisation as the fix; off: ORB-SLAM3's localisation on the atlas, the last pose advanced by the action's motion when it fails |
+| | `--goal-method {frames,reloc}` | `frames` | votes of the views (relocalisation, then the best single view, when no two agree) / the photos relocalised on the atlas |
+| | `--atlas-suffix` | none | the atlas variant |
+| | `--no-log` | log on | |
+| | `--test-local` | off | no session |
+| `OrbMapAgent(...)` | `nav_mapping` | `False` | the localiser in mapping mode, which keeps the atlas and relocalises once lost |
+| `source/orbslam_nav/build_map.py` | `--global-ba / --no-global-ba` | on | a global bundle adjustment of the final map (20 iterations) |
+| | `--serial` | off | one frame at a time with the other threads idle |
+| | `--offline-loops` | off | offline loop closing instead (suffix `_loops`) |
+| | `--suffix`, `--rebuild` | none, off | |
+| `source/orbslam_nav/constrained_ba.py` | `--priors`, `--iterations`, `--sigma-*` | all, 20, 0.01 m / 1° / 1° / 2° | a post-pass, output suffix `_cba` |
+| `source/eval/eval_orb_agent.py` | `--agent` | `orb_map` | `orb`: the keyframe-graph agent |
+| | `--oracle-pose`, `--oracle-goal`, `--nav-mapping`, `--orb-hybrid` | off | the true pose, the true goal, as above |
+| `source/eval/eval_orb_runlog.py` | `--threshold`, `--slide`, `--jump-tick` | 0.2 m, off, the accepted relocalisation with the largest step | |
+| ORB-SLAM3 settings | `System.KeepLoadedMapActive`, `Tracking.RelocaliseAllMaps`, `Tracking.LocalisationAlwaysRelocalise` | 1, 1, 1 in the agent (`config.LOCALISE_FLAGS`); 0 in the library | build with `RelocaliseAllMaps` 0 (`config.BUILD_FLAGS`) |
+| | `Tracking.NoNewMapOnLoss`, `Tracking.LogGeometry`, `Tracking.LogRelocalization`, `Tracking.SearchRadiusScale` | 0, 0 (1 in the agent, for the tracked points), 0, 1 | see `third_party/orbslam3_py/README.md` |
+| environment | `ORB_CACHE_SUFFIX`, `ORB_SIM3_LOG` | unset | the atlas variant; a file for the event log of a build |
 
-## Evaluations (`source/eval/`)
+## Limitations
 
-All of these run on the local simulator and use ground truth only for scoring.
+- Builds of one recording differ from run to run, and a build can contain false loop closures and merges that shift whole stretches of a route (see Results). Check an atlas with `source/eval/eval_orb_path_check.py` and `source/eval/eval_orb_events.py` before a hosted run.
+- The map is metric only through the depth read off the images; the monocular mode is not used (its scale decays).
+- A relocalisation on a repetitive place can be wrong and is taken as it comes: the default localiser has no gating on ORB-SLAM3's poses.
+- The hosted results are single trials. The reference for the offline checks is the map agent, not ground truth.
 
-| Script | Measures |
-|---|---|
-| `eval_dev_like.py` | **The midterm-like evaluation:** MapAgent through the SDK's `run()` on a dev-challenge-like maze (seed 10 is the regression maze), per goal and tick against the truth. Writes `runs.csv`, `ticks.csv` and plots to `results/eval/dev_like/<seed>/`. |
-| `eval_closed_loop.py` | **MapAgent closed loop** on mazes 7–12, goal found / true / map-true: per-tick log, localisation error, wall guards, stalls, mode fractions, the simulator's check-in and the SDK's local score. Writes plots, `runs.csv` and `ticks.csv` to `results/eval/closed_loop/`. |
-| `eval_map.py` | **Pose-free map vs truth:** trajectory error, wall precision/recall, closures. Writes plots to `results/eval/map/`. |
-| `eval_goal_map.py` | **Goal identification on the frozen map:** the real target + 40 random goals per maze; mazes 7–9 for development, 10–12 held out. Writes plots to `results/eval/goal/`. |
-| `eval_planning.py` | **Planning and localisation with an oracle driver** (direct and detour) on mazes 7–12: localisation error, fixes, lost events, replans, plan quality. Writes plots and `planning.csv` to `results/eval/planning/`. |
-| `eval_goal_photos.py` | **Goal photos vs renders** at `world.target` (msaa 1 and 4, raw and JPEG): pixel diff, `geometry.ranges` diff and floor-mask precision / recall on `world.targets()`. Writes `results/eval/goal_photos.csv`. |
-| `eval_cues.py` | Steering cues (whole-image yaw, free space, SIFT) under position offset; also the true walls the other scripts score against. |
-| `record_gt.py` | Our own exploration recorder with poses (BFS coverage). Its routes don't start at the spawn. |
-| `replay_log.py` | Offline replay of a hosted run log against its frozen map: check-in quality, the localiser, contacts, the path. |
+## Credits and licence
 
-```bash
-uv run source/eval/eval_dev_like.py --seed 10 --maze-size 31 --routes 3 --capture-every 1 --agent-args "--link-m 0.25"
-uv run source/eval/eval_map.py --mazes 7,8,9
-uv run source/eval/eval_goal_map.py --mazes 7,8,9,10,11,12   # --rebuild to rebuild frozen maps
-uv run source/eval/eval_planning.py                          # mazes 7-12, direct and detour
-uv run scripts/check_baseline.py                             # the current code against the baseline
-```
+[ORB-SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3) (Campos, Elvira, Gómez Rodríguez, Montiel and Tardós, "ORB-SLAM3", IEEE Transactions on Robotics, 2021) is vendored in `third_party/orbslam3_py` with its dependencies DBoW2, g2o and Sophus, under their own licences (their files are kept as they are); the pybind11 bindings and the patches are in the same folder. The idea of keeping a loaded atlas's map active to localise on it comes from the ORB-SLAM3 fork of the Universal Manipulation Interface, [`cheng-chi/ORB_SLAM3`](https://github.com/cheng-chi/ORB_SLAM3) (Chi et al., "Universal Manipulation Interface: In-The-Wild Robot Teaching Without In-The-Wild Robots", RSS 2024). The pose-graph backend is [GTSAM](https://gtsam.org/).
 
-Evaluation data goes to `data/eval/<seed>/`: `record()` output with the challenge's settings, 3 routes,
-a frame every tick and `student_files=False`, so `poses.json` gives ground truth.
+**The vendored ORB-SLAM3 code and the vocabulary `ORBvoc.txt` are GPL-3.** The bindings link ORB-SLAM3, so a build of them is covered by it too. The repository has no licence file of its own.
 
-## Results so far
-
-- **Map agent, midterm-like maze (seed 10, 31×31, 3 routes):** 10 of 10 goals, 89 points, 5,857
-  steps (the regression baseline).
-- **Map agent, dev and practice challenges:** dev 10/10 (683 steps, SPL 1.00),
-  practice 41×41 10/10 (671 steps), practice 51×51 8/10 (995 steps, SPL 0.83).
-- **VLAD agent (archived):** 0 successes. Descriptors are fine (AUC 0.85–0.89). Single-frame
-  localisation jumps around, and open-loop replay of recorded actions drifts.
-- **Geometry:** Manhattan yaw is accurate to about 1°, even at 0.4 m offset. Free-space ranges are
-  within about 1% median.
-- **Mapping (graph variant):** trajectory median error 0.05–0.22 m over 35–65 m routes. Loop closures
-  add little over odometry. Grid wall precision at 0.05 m is 0.25–0.43: walls are thick, with blobs,
-  because the grid records hits only.
-- **Goal identification:** 34% of goals within 0.2 m / 30°, 68% within 0.4 m; held-out mazes only
-  slightly worse. Retrieval error is about 0.08 m and relative-pose error about 0; the miss is the
-  mapped pose of the matched frame (about 0.25 m).
-
-## Challenge facts used
-
-- Exploration data has a frame every tick, covers every cell, and contains the goal.
-- The spawn is a fixed cell and heading. Every route starts there; the map origin is (0, 0, 0).
-- The server's motion model isn't published, so motion comes from the data (visual odometry), not
-  simulator constants. Wall contact distorts commanded motion.
-- Goal view k is the goal seen at target_yaw + 90°·k; view 0 is the arrival heading.
-
-## Known issues
-
-- Map builds are not bit-repeatable (multithreaded k-means, and OpenCV's fundamental-matrix mask on
-  degenerate matches), so a rebuilt cache differs from a saved one by millimetres.
-- `render()` doesn't reproduce `world.targets()` exactly (pixel diff 23–48); possibly anti-aliasing
-  (`msaa=4` on the server). Random-goal views may not match real goal photos.
-- `find_goal`'s confidence doesn't predict success.
-- Some mapping constants (`HORIZON_SHIFT_PX`, pose-graph sigmas, closure gates) were tuned on mazes 7–9.
-- The occupancy grid never clears free space.
-- `data/local-7` and `data/scale/*` are stale recordings from older settings and SDK versions.
-
-## Next steps
-
-1. Check the render mismatch (`msaa=4`) and add view-agreement as a goal confidence.
-2. Optionally refine mapping: a lattice map (walls on the 0.4 m grid) or free-space clearing.
+The goal photos are matched with [SIFT](https://doi.org/10.1023/B:VISI.0000029664.99615.94) and [VLAD](https://doi.org/10.1109/CVPR.2010.5539969) and placed by PnP, and the map agent's planner is Dijkstra over a place graph. These are established methods, not claims of invention.
