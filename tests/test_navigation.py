@@ -162,6 +162,38 @@ def test_the_waypoint_is_lookahead_m_along_the_path():
     navigator, _ = _navigator(lookahead_m=0.15)
     navigator.path = Route([(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.2, 0.0, 0.0), (2.0, 0.0, 0.0)], [])
     navigator.since_plan = 0
+    navigator.opening_set = True
     update = navigator.update(None, None, _estimate(0.0, 0.0))
     assert update.replan is None
     assert update.waypoint == pytest.approx((0.2, 0.0, 0.0))
+
+
+def _opening_navigator():
+    navigator, _ = _navigator(lookahead_m=0.15)
+    navigator.path = Route(
+        [(0.0, 0.0, 0.0), (0.02, 0.0, 0.0), (0.1, 0.0, 0.0), (0.2, 0.0, 0.0), (2.0, 0.0, 0.0)], []
+    )
+    navigator.since_plan = 0
+    return navigator
+
+
+def test_the_first_node_5_cm_from_the_start_is_the_target_until_it_is_reached():
+    navigator = _opening_navigator()
+    # the lookahead alone would skip to (0.2, 0): the opening node is (0.1, 0)
+    assert navigator.update(None, None, _estimate(0.0, 0.0)).waypoint == pytest.approx(
+        (0.1, 0.0, 0.0)
+    )
+    assert navigator.update(None, None, _estimate(0.03, 0.0)).waypoint == pytest.approx(
+        (0.1, 0.0, 0.0)
+    )
+
+
+def test_once_the_estimate_is_within_5_cm_the_lookahead_returns_for_good():
+    navigator = _opening_navigator()
+    navigator.update(None, None, _estimate(0.0, 0.0))
+    assert navigator.update(None, None, _estimate(0.06, 0.0)).waypoint == pytest.approx(
+        (2.0, 0.0, 0.0)
+    )
+    assert navigator.update(None, None, _estimate(0.0, 0.0)).waypoint == pytest.approx(
+        (0.2, 0.0, 0.0)
+    )

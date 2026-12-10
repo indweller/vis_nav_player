@@ -6,6 +6,7 @@ next waypoint.
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 import numpy as np
@@ -21,6 +22,9 @@ BLOCK_TICKS = 300
 """Ticks a blocked path edge stays out of the plans."""
 LOOKAHEAD_M = 0.1
 """The default ``lookahead_m``."""
+OPENING_M = 0.05
+"""The first path node at least this far from the start is the target until the estimate is
+within this distance of it."""
 
 
 class Update(NamedTuple):
@@ -50,6 +54,10 @@ class Navigator:
         self.path: Path | None = None
         self.since_plan = 0
         self.ticks = 0
+        self.opening: Pose | None = None
+        """The first path node at least ``OPENING_M`` from the start, until the estimate has been
+        within ``OPENING_M`` of it (then None, for good)."""
+        self.opening_set = False
         self.blocked: dict[tuple[int, int], int] = {}
         """Path edges (node id pairs) to avoid, by the tick they stop being avoided."""
 
@@ -99,5 +107,20 @@ class Navigator:
                 self.path, self.since_plan = planned, 0
         waypoint = None
         if self.path is not None:
-            waypoint = self.path.waypoint_after(self.path.cross_track(pose)[1], self.lookahead_m)
+            if not self.opening_set:
+                self.opening_set = True
+                nodes = self.path.waypoints[1:-1]
+                far = np.flatnonzero(
+                    np.hypot(*(nodes[:, :2] - self.path.waypoints[0, :2]).T) >= OPENING_M
+                )
+                if len(far):
+                    self.opening = tuple(float(v) for v in nodes[far[0]])
+            if (
+                self.opening is not None
+                and math.hypot(*np.subtract(pose[:2], self.opening[:2])) <= OPENING_M
+            ):
+                self.opening = None
+            waypoint = self.opening or self.path.waypoint_after(
+                self.path.cross_track(pose)[1], self.lookahead_m
+            )
         return Update(estimate, self.path, reason, waypoint)
