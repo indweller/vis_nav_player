@@ -1,146 +1,99 @@
-# Visual Navigation Challenge — vis_nav_player
+# Visual navigation: a COLMAP map for the map agent
 
-Fork of the [ai4ce starter kit](https://github.com/ai4ce/vis_nav_player) for NYU ROB-GY 6203 Robot
-Perception. A robot is placed in a maze it has explored before. The agent gets its camera frames, four
-photos of the goal and an exploration dataset. It picks each move and checks in when it thinks it has
-arrived. Runs are scored on distance to the goal (≤ 0.2 m), heading (≤ 30°) and path length (SPL).
+An offline structure-from-motion model and a camera-only controller navigate a robot from a starting pose to the pose shown in four target photographs. The model is built with COLMAP (pycolmap) from the exploration pictures, constrained by what is known of the maze: level cameras at a fixed height, walls along the axes, and the exploration actions. At runtime the map agent's planner, localiser and homing run on that model, and each camera frame is placed on it by PnP. Results are in [Results](#results): the pure COLMAP map scored 9/10 on the practice 21×21 maze and 8/10, then 10/10, on the practice 41×41 maze. On the final challenge it did not reach the goal (0/10, aborted at 7,984 steps), because its passes are misaligned. A map that takes the map agent's pose graph as priors scored 10/10 on both practice mazes. Results are single hosted trials, not success-rate estimates.
 
-Course tutorial: <https://visual-navigation-challenge.ai4ce.dev/>
+The exploration data has no ground-truth trajectories. Poses, paths and reconstructed maps are estimates.
 
-## Status
+## Two maps and one agent
 
-| Part | State |
-|---|---|
-| Pose-free metric map (`mapping.py`) | **Working, frozen.** Trajectories are within about 0.05–0.2 m of truth. The occupancy grid is noisy. |
-| Goal identification (`goal.py`) | **Working.** The right exploration frame is found, with an accurate relative pose. Map-frame error is dominated by mapping error. |
-| Planning and localisation (`planner.py`, `localiser.py`, `navigator.py`) | **Built, evaluated with an oracle driver.** Online localisation on the frozen map and Dijkstra over a place graph. See `eval_planning.py`. |
-| Map-based agent (`map_agent.py`) | **The agent.** Path follower, wall guard and visual homing on the navigator. On the midterm-like maze (`eval_dev_like.py --seed 10`) it reaches all 10 goals. |
+1. **Pure COLMAP map** — `source/colmap_nav/build_model.py`, `source/colmap_nav/manhattan_mapper.py`: every third frame (`config.frame_stride`; every frame when a step is 0.05 m or longer) becomes an image. COLMAP SIFT (CPU, 4096 features) is matched sequentially (10 neighbours) and spatially (20 neighbours within 1 m by the map agent's poses), and the global mapper builds the model. `manhattan_mapper.py` then aligns it to the map agent's frame (alignment A: z up, metric scale, cameras at 0.20 m), sets every camera's rotation from the image's Manhattan angle, and runs 3 rounds of bundle adjustment with the rotations fixed and 2 with them free. Every round has the height (0.20 m / 0.005 m) and level (0.5°) residuals. `--point-bound` adds a bound on the height of 3D points (0 to 0.30 m), and `--action-priors` adds priors from the exploration actions (turn-only pairs stay put, FORWARD pairs advance by the calibrated step).
+2. **Pose-graph-prior map** — `source/colmap_nav/prior_mapper.py`: the same database's matches are triangulated from the map agent's frozen poses, then bundle adjusted with priors on each image's x, y (0.03 m) and yaw (2°), the height and level residuals, and the point-height bound. The passes keep the map agent's consistency, and COLMAP refines the points.
+3. **Agent** — `source/colmap_nav/colmap_map.py`, `source/colmap_nav/colmap_map_agent.py`: `ColmapMap` keeps each registered image's planar pose, VLAD and the keypoints that have a 3D point, plus an occupancy grid of the 3D points. `ColmapMapAgent` is `map_agent.MapAgent` with a `PlaceGraph` over the model's images (an extra link needs 15 SIFT epipolar inliers, `--place-every k` keeps every k-th image) and a localiser whose fix is a PnP on the model's 3D points with the fixed camera. The goal is placed by PnP of each of the four views. The start is fixed by PnP of the first frame; if the first tries fail, by a fix over all images. Prediction, gating, homing and check-in are the map agent's.
 
-The approach: a metric map built from exploration data only (no poses), goal identification in that
-map, then a controller that tracks the robot from the known spawn pose and homes in on the goal.
-The earlier place-recognition agent (`my_agent.py`) and its evaluations are archived in
-`source/legacy/`.
+The model's frame is the map agent's (its start pose is (0, 0, 0)). The pure map still uses the map agent's map: its poses choose the image pairs (the spatial matching) and one Sim(3) fit to them sets the model's frame and scale. The map agent's caches (`map_graph.npz`, `motion.json`, and for the agent the SIFT sidecars) are needed to build the model and to run the agent.
 
-## Setup
+## Results
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv sync                     # core + dev + local simulator (vis-nav-sim)
+| Hosted run | Map | Score | SPL | Steps | Distance error | Heading error |
+|---|---|---:|---:|---:|---:|---:|
+| Practice 21×21 (`d86a8f47a756`) | Pure, `--place-every 2` | 9/10 | 0.880 | 592 | 0.0592 m | 5.34° |
+| Practice 21×21 | Pose-graph priors, `--place-every 2` | 10/10 | 1.00 | 522 | 0.04 m | 2° |
+| Practice 41×41 (`fa948e96c322`), first run | Pure, `--place-every 2` | 8/10 | 0.778 | 1,102 | 0.0794 m | 4.18° |
+| Practice 41×41, second run | Pure, `--place-every 2` | 10/10 | 0.986 | 869 | 0.0594 m | 0.75° |
+| Practice 41×41 | Pose-graph priors, `--place-every 2` | 10/10 | 1.00 | 652 | 0.05 m | 5° |
+| Final (`8869523a7415`, run `8d37f3200a07`) | Pure, `--place-every 2` | 0/10: aborted without reaching the goal | — | 7,984 | — | — |
+
+The scores are the SDK's. The final run was aborted at 7,984 steps without reaching the goal, with 11 lost events and 382 of 1,597 fixes not placed. The second 41×41 run is the same map as the first, with later agent fixes. The pose-graph-prior map was not built for the final challenge.
+
+**Why the pure map fails on the final challenge.** The global mapper does not hold the three passes together: each pass is locally right, but the passes sit misaligned against each other, so the planner's links, the PnP fixes and the goal placed from one pass disagree with the route of another. On the final maze the agent had 11 lost events and 382 of 1,597 fixes not placed. Priors from the map agent's pose graph tie the passes to one frame, and both practice mazes were then solved 10/10. Whether it closes the final maze is untested. `compare_maps.py` measures the misalignment (below).
+
+## Install
+
+Use [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
 ```
 
-`uv sync` installs the project in editable mode with `source/` and `source/eval/` on the path, so
-their modules import each other by name (`import geometry`, `from common import ...`) from any script.
+`uv sync` installs pycolmap and pyceres with the rest of the project. Copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`.
 
-Copy `.env.example` to `.env` and set `VIS_NAV_API_KEY` and `VIS_NAV_CHALLENGE`. Every agent also takes
-`--challenge`, `--api-key`, or `--local <seed>` to run on the local simulator (no attempt spent).
+## Build the maps
 
-```bash
-uv run source/map_agent.py --local 7                          # the agent
-uv run source/map_agent.py --test-local --data data/<id>      # build or load the caches, find the goal; no session
-uv run source/keyboard_agent.py --local 7                     # drive by hand
+The recording is `data/<id>/traj_*` with `target.jpg`. First make the map agent's caches, which the model's frame and the agent need (offline, no session):
+
+```sh
+uv run source/map_agent.py --test-local --data data/<id>
+```
+
+The pure map (each step reads the previous one's `sparse/` folder in `data/<id>/colmap/`):
+
+```sh
+uv run source/colmap_nav/build_model.py --data data/<id> --mapper global
+uv run source/colmap_nav/manhattan_mapper.py --data data/<id> --point-bound --action-priors
+```
+
+The result is `sparse/global_manhattan_bound_actions/0`. Build times (`build_model.py`, then `manhattan_mapper.py`): about 1 min + 5–6 min on the 21×21 recording, about 5 + 27 min on the 41×41, and about 5 + 17 min on the final (9,255 images). `build_model.py --mapper both` also runs COLMAP's incremental mapper.
+
+The pose-graph-prior map, on the same `database.db`:
+
+```sh
+uv run source/colmap_nav/prior_mapper.py --data data/<id>
+```
+
+The result is `sparse/mapagent_prior/0`.
+
+## Run the agent
+
+```sh
+# Offline: load the model, build the planner, place the goal; no session.
+uv run source/colmap_nav/colmap_map_agent.py --test-local --data data/<id> --model mapagent_prior --place-every 2
+# Hosted: connects to the challenge server and spends an attempt.
+uv run source/colmap_nav/colmap_map_agent.py --challenge <id> --model mapagent_prior --place-every 2
+```
+
+`--model` is the `sparse/<model>/0` to navigate on (default `global_manhattan_bound`; use `global_manhattan_bound_actions` for the pure map above). `--place-every 2` keeps every second image as a place and is the setting of the runs above; the planner's links are cached in `data/<id>/colmap/links_<model>_p<k>.npz`. `--no-viewer` and `--no-browser` run it headless. The agent also takes the map agent's `Config` flags. A run is logged to `data/logs/colmap/<id>/<timestamp>/`.
+
+**The hosted command connects to the challenge server and may consume an attempt.** Run `--test-local` first and check that the goal and the plan look right.
+
+## Evaluations
+
+```sh
+uv run source/eval/compare_maps.py --data data/<id> --model global_manhattan_bound_actions
+uv run source/eval/eval_colmap_run.py --log data/logs/colmap/<id>/<timestamp> --data data/<id>
+```
+
+`compare_maps.py` aligns a model to the map agent's frame and prints (a) the alignment's scale and inlier fraction and the per-image position and yaw difference, (b) the error of the model's distance for image pairs from different passes that are close by the map agent's poses, (c) a referee: a rigid relative pose fitted on the two frames' wall points for database pairs from different passes, against each map's. It writes `results/colmap/<id>/compare_<model>.png`. `eval_colmap_run.py` reads a run log: ticks by mode, replans, fixes and lost events, offline plans from the spawn to the run's goal, and the images whose pose is far from the map agent's. It writes `results/colmap/<id>/run.png`.
+
+```sh
 uv run pytest -q && uv run ruff check . && uv run ruff format --check .
 ```
 
-`map_agent.py`'s tuning parameters are its `Config` (`--lookahead-m`, `--turn-tol`, `--max-turn-ticks`,
-`--forward-ticks`, `--link-m`, `--guard-m`, `--near-m`, `--align-deg`, `--offset-m`, `--homing-max`, `--no-stall-recovery`).
-Stall recovery (on by default; `--no-stall-recovery` turns it off): a FORWARD tick is blocked when its
-frame barely differs from the last (`localiser.grey_diff` < 2.0). When 3 of the last 4 FORWARD ticks are
-blocked (not while homing, and not while a wall-guard or recovery move is running) the agent backs up 3
-ticks, turns 45° away from the side with less floor at the nose of the frame and replans. Only a repeat
-(an earlier recovery in the last 300 ticks on the same path edge or within 0.3 m) also keeps that edge out
-of the plans for 300 ticks. After 5 recoveries in 200 ticks it only replans. Each
-recovery is in the run log (`recovery`, `recovery_blocked_edge`) and the HUD.
+`tests/test_colmap_nav.py` tests the alignment helpers.
 
-It caches the frozen map (`map_graph.npz`), the motion calibration (`motion.json`) and the planner's
-links (`links.npz`) in the data directory. Each cache keeps a fingerprint of the settings it was made
-with and warns when it is stale; `--rebuild` makes all three again.
+## Limitations
 
-## Layout
+- The pure map is not independent of the map agent's map: its poses choose the image pairs (spatial matching), and one Sim(3) fit to them sets the frame and the scale. The planner's links also come from the map agent's caches.
+- The pure map's global mapper is not repeatable between runs.
+- The practice results are single trials. The final challenge has no completed run for any COLMAP map.
 
-| Path | What it does |
-|---|---|
-| `source/map_agent.py` | `MapAgent`: frozen map + `PlaceGraph` + localiser + navigator; drives toward a waypoint 0.15 m along the path (FORWARD under 12° off, else turns), backs off a wall, recovers from a stall (below), homes in near the goal (turning by the estimate; a goal-view match widens the tolerance from 5° to 8°), and checks in. |
-| `source/geometry.py` | Single-image geometry and poses. A floor mask gives per-column wall ranges and wall points; Manhattan yaw (heading mod 90°); visual odometry (SIFT wall points + rigid RANSAC); VLAD vectors; occupancy map; scan matching; motion calibration; `Pose`, `wrap`, `compose`, `between`. |
-| `source/mapping.py` | Pose-free map from exploration data: visual odometry + Manhattan snap → VLAD/SIFT loop closures → pose graph (robust least squares) → occupancy grid. No poses or simulator used. |
-| `source/frozen_map.py` | Caches a `mapping.build` result in `map_graph.npz` (every frame's pose, grid, VLAD) plus lazily filled SIFT sidecars. |
-| `source/goal.py` | `find_goal`: for each of the 4 views, VLAD top-20 → rerank by SIFT inliers → relative pose → goal pose and heading (−90°·k for view k). |
-| `source/planner.py` | `PlaceGraph` over every 5th mapped frame: route edges plus links within `link_m` (0.25 m) kept only if they cross no occupied grid cell and share ≥ 15 SIFT inliers (cached in `links.npz`); metric + turn cost; Dijkstra `plan`; `Path.cross_track`. |
-| `source/localiser.py` | Online pose on the frozen map: visual odometry + Manhattan snap (the run's own median motion, else the calibration, where VO fails), VLAD/SIFT fixes blended by sigma. A fix beyond max(0.3 m, 3 sigma) is held until the next fix agrees, in the map frame (0.1 m / 7°); global search when lost uses the same confirmation. |
-| `source/navigator.py` | Localise, replan (no path, cross-track, fix jump, periodic), next waypoint. |
-| `source/caches.py` | The settings fingerprints of the three caches. |
-| `source/servo.py` | SIFT yaw offset between two views (bearing-based). |
-| `source/view_map.py` | Plot a frozen map, the goal and the planned path. |
-| `source/cli.py`, `source/paths.py` | Shared CLI and `.env` loading; the repository root. |
-| `source/keyboard_agent.py` | Drive by hand. |
-| `source/eval/` | Evaluations on the local simulator (below). |
-| `source/legacy/` | Archived: the place-recognition agent, the upstream baseline and RL demo, and their evaluations. See its README. |
-| `scripts/` | `baseline.py` records the regression baseline (find_goal poses, map hashes, plan lengths, the seed-10 midterm-like eval) to `results/baseline/baseline.json`; `check_baseline.py` compares the current code with it. |
-| `data/floor_mask.npz` | Floor colour lookup table, fitted on mazes 1–6. |
-
-## Evaluations (`source/eval/`)
-
-All of these run on the local simulator and use ground truth only for scoring.
-
-| Script | Measures |
-|---|---|
-| `eval_dev_like.py` | **The midterm-like evaluation:** MapAgent through the SDK's `run()` on a dev-challenge-like maze (seed 10 is the regression maze), per goal and tick against the truth. Writes `runs.csv`, `ticks.csv` and plots to `results/eval/dev_like/<seed>/`. |
-| `eval_closed_loop.py` | **MapAgent closed loop** on mazes 7–12, goal found / true / map-true: per-tick log, localisation error, wall guards, stalls, mode fractions, the simulator's check-in and the SDK's local score. Writes plots, `runs.csv` and `ticks.csv` to `results/eval/closed_loop/`. |
-| `eval_map.py` | **Pose-free map vs truth:** trajectory error, wall precision/recall, closures. Writes plots to `results/eval/map/`. |
-| `eval_goal_map.py` | **Goal identification on the frozen map:** the real target + 40 random goals per maze; mazes 7–9 for development, 10–12 held out. Writes plots to `results/eval/goal/`. |
-| `eval_planning.py` | **Planning and localisation with an oracle driver** (direct and detour) on mazes 7–12: localisation error, fixes, lost events, replans, plan quality. Writes plots and `planning.csv` to `results/eval/planning/`. |
-| `eval_goal_photos.py` | **Goal photos vs renders** at `world.target` (msaa 1 and 4, raw and JPEG): pixel diff, `geometry.ranges` diff and floor-mask precision / recall on `world.targets()`. Writes `results/eval/goal_photos.csv`. |
-| `eval_cues.py` | Steering cues (whole-image yaw, free space, SIFT) under position offset; also the true walls the other scripts score against. |
-| `record_gt.py` | Our own exploration recorder with poses (BFS coverage). Its routes don't start at the spawn. |
-| `replay_log.py` | Offline replay of a hosted run log against its frozen map: check-in quality, the localiser, contacts, the path. |
-
-```bash
-uv run source/eval/eval_dev_like.py --seed 10 --maze-size 31 --routes 3 --capture-every 1 --agent-args "--link-m 0.25"
-uv run source/eval/eval_map.py --mazes 7,8,9
-uv run source/eval/eval_goal_map.py --mazes 7,8,9,10,11,12   # --rebuild to rebuild frozen maps
-uv run source/eval/eval_planning.py                          # mazes 7-12, direct and detour
-uv run scripts/check_baseline.py                             # the current code against the baseline
-```
-
-Evaluation data goes to `data/eval/<seed>/`: `record()` output with the challenge's settings, 3 routes,
-a frame every tick and `student_files=False`, so `poses.json` gives ground truth.
-
-## Results so far
-
-- **Map agent, midterm-like maze (seed 10, 31×31, 3 routes):** 10 of 10 goals, 89 points, 5,857
-  steps (the regression baseline).
-- **Map agent, dev and practice challenges:** dev 10/10 (683 steps, SPL 1.00),
-  practice 41×41 10/10 (671 steps), practice 51×51 8/10 (995 steps, SPL 0.83).
-- **VLAD agent (archived):** 0 successes. Descriptors are fine (AUC 0.85–0.89). Single-frame
-  localisation jumps around, and open-loop replay of recorded actions drifts.
-- **Geometry:** Manhattan yaw is accurate to about 1°, even at 0.4 m offset. Free-space ranges are
-  within about 1% median.
-- **Mapping (graph variant):** trajectory median error 0.05–0.22 m over 35–65 m routes. Loop closures
-  add little over odometry. Grid wall precision at 0.05 m is 0.25–0.43: walls are thick, with blobs,
-  because the grid records hits only.
-- **Goal identification:** 34% of goals within 0.2 m / 30°, 68% within 0.4 m; held-out mazes only
-  slightly worse. Retrieval error is about 0.08 m and relative-pose error about 0; the miss is the
-  mapped pose of the matched frame (about 0.25 m).
-
-## Challenge facts used
-
-- Exploration data has a frame every tick, covers every cell, and contains the goal.
-- The spawn is a fixed cell and heading. Every route starts there; the map origin is (0, 0, 0).
-- The server's motion model isn't published, so motion comes from the data (visual odometry), not
-  simulator constants. Wall contact distorts commanded motion.
-- Goal view k is the goal seen at target_yaw + 90°·k; view 0 is the arrival heading.
-
-## Known issues
-
-- Map builds are not bit-repeatable (multithreaded k-means, and OpenCV's fundamental-matrix mask on
-  degenerate matches), so a rebuilt cache differs from a saved one by millimetres.
-- `render()` doesn't reproduce `world.targets()` exactly (pixel diff 23–48); possibly anti-aliasing
-  (`msaa=4` on the server). Random-goal views may not match real goal photos.
-- `find_goal`'s confidence doesn't predict success.
-- Some mapping constants (`HORIZON_SHIFT_PX`, pose-graph sigmas, closure gates) were tuned on mazes 7–9.
-- The occupancy grid never clears free space.
-- `data/local-7` and `data/scale/*` are stale recordings from older settings and SDK versions.
-
-## Next steps
-
-1. Check the render mismatch (`msaa=4`) and add view-agreement as a goal confidence.
-2. Optionally refine mapping: a lattice map (walls on the 0.4 m grid) or free-space clearing.
+The project uses [COLMAP](https://colmap.github.io/) through [pycolmap](https://github.com/colmap/colmap) and [Ceres](http://ceres-solver.org/) through pyceres, with [SIFT](https://doi.org/10.1023/B:VISI.0000029664.99615.94), [VLAD](https://doi.org/10.1109/CVPR.2010.5539969) and PnP. These are established methods, not claims of invention.
