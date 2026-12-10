@@ -50,3 +50,10 @@ YAW_SIGMA_DEG = 1.0
 """The yaw residual's scale: sin(4 d) / 4 / sin(sigma) for a yaw d off the angle (modulo 90)."""
 YAW_GATE_DEG = 30.0
 """An image takes part in a round when its yaw is within this of its Manhattan angle (modulo 90)."""
+
+# Wall points: where the model's 3D points on a wall are (colmap_map.py, manhattan_mapper.py).
+WALL_HEIGHT_M = 0.30
+"""A wall's height (scripts/orb_step0.R_WALL_HEIGHT, fitted on renders: vis_nav_sim does not
+expose it)."""
+WALL_Z_M = (0.02, WALL_HEIGHT_M)
+"""Points with z in this range are wall points: above the floor, up to the wall's top."""
