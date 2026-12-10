@@ -125,7 +125,7 @@ grid(ax)
 for t, c in zip(traj, ["#0072B2", "#D55E00", "#009E73"], strict=True):
     ax.plot(t[:, 0], t[:, 1], lw=1.3, color=c, label=f"Exploration {len(ax.lines) + 1}")
 ax.set_title("Actual challenge: optimized exploration trajectories")
-ax.legend(loc="upper left", framealpha=0.95)
+ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), framealpha=0.95)
 save(fig, "02_actual_reconstruction")
 
 fig, ax = plt.subplots(figsize=(9, 8))
@@ -134,7 +134,7 @@ ax.plot(route[:, 0], route[:, 1], color="#0072B2", lw=2, label="Initial planned 
 ax.scatter(*route[0, :2], c="#009E73", s=80, zorder=3, label="Start")
 ax.scatter(*route[-1, :2], c="#D55E00", marker="*", s=160, zorder=3, label="Estimated goal")
 ax.set_title("Actual challenge: offline Dijkstra route")
-ax.legend(loc="upper left")
+ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1))
 save(fig, "03_actual_plan")
 
 fig, ax = plt.subplots(figsize=(9, 8))
@@ -150,7 +150,7 @@ ax.scatter(*poses[0, :2], c="#009E73", s=65, label="Start")
 ax.scatter(*poses[-1, :2], c="#D55E00", s=60, marker="s", label="Final estimate")
 ax.scatter(*route[-1, :2], c="#111111", marker="*", s=140, label="Estimated goal")
 ax.set_title("Actual hosted run: plan and estimated trajectory")
-ax.legend(loc="upper left", fontsize=9)
+ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), fontsize=9)
 save(fig, "04_actual_hosted_trajectory")
 
 fig, (camera, ax) = plt.subplots(1, 2, figsize=(13, 6))
@@ -162,7 +162,7 @@ ax.plot(route[:, 0], route[:, 1], ls="--", color="#0072B2", label="Initial plan"
 ax.plot(poses[:401, 0], poses[:401, 1], color="#D55E00", label="Estimated path to step 400")
 ax.scatter(*poses[400, :2], c="#D55E00", s=100, marker="^", label="Robot estimate")
 ax.scatter(*route[-1, :2], c="black", marker="*", s=100, label="Estimated goal")
-ax.legend(fontsize=8, loc="upper left")
+ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.02, 1))
 ax.set_title("Synchronized telemetry reconstruction")
 save(fig, "05_actual_camera_dashboard")
 
