@@ -11,8 +11,7 @@ Plot a frozen map from an exploration data directory, offline (no server, no ses
 
 The map is loaded from ``map_graph.npz`` when the directory has one (built and saved otherwise).
 
-    uv run source/view_map.py --data data/<id> [--goal X,Y,YAW_DEG] [--link-m M] [--out FILE]
-        [--show]
+    uv run source/view_map.py --data data/<id> [--goal X,Y,YAW_DEG] [--out FILE] [--show]
 """
 
 from __future__ import annotations
@@ -37,12 +36,12 @@ ARROW_M = 0.25
 
 
 def load(root: Path):
-    """``(store, camera, floor)`` of the data directory, as MapAgent builds them."""
+    """``(store, routes, camera, floor)`` of the data directory, as MapAgent builds them."""
     floor = FloorMask.load(map_agent.FLOOR_MASK_PATH)
     camera_dict = dict(geometry.CAMERA)
     camera = Camera({**camera_dict, "cy": camera_dict["cy"] + mapping.HORIZON_SHIFT_PX})
-    store, _ = frozen_map.get(root, camera_dict, floor)
-    return store, camera, floor
+    store, routes = frozen_map.get(root, camera_dict, floor)
+    return store, routes, camera, floor
 
 
 def parse_pose(text: str) -> Pose:
@@ -115,12 +114,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="X,Y,YAW_DEG",
         help="plan to this pose instead of the one find_goal gives",
     )
-    parser.add_argument(
-        "--link-m",
-        type=float,
-        default=planner_module.LINK_M,
-        help="the planner's link radius (m)",
-    )
+    map_agent.add_config_arguments(parser)  # the planner's: --link-m, --turn-cost
     parser.add_argument("--out", default=None, help="default: results/maps/<data dir name>.png")
     parser.add_argument("--show", action="store_true", help="also open a window")
     args = parser.parse_args(argv)
@@ -133,7 +127,7 @@ def main(argv: list[str] | None = None) -> None:
         Path(args.out) if args.out else map_agent.cli.ROOT / "results" / "maps" / f"{root.name}.png"
     )
 
-    store, camera, floor = load(root)
+    store, routes, camera, floor = load(root)
     spawn: Pose = (0.0, 0.0, 0.0)
     if args.goal is not None:
         goal: Pose | None = args.goal
@@ -143,8 +137,11 @@ def main(argv: list[str] | None = None) -> None:
     path = None
     paths = []
     if goal is not None:
+        motion = map_agent.load_motion(root, routes, camera, floor)
         planner = planner_module.PlaceGraph(
-            store, link_m=args.link_m, cache_path=root / "links.npz"
+            store,
+            **map_agent.planner_options(map_agent.config_from(args), motion),
+            cache_path=root / "links.npz",
         )
         path = planner.plan(spawn, goal)
         if path is not None:
@@ -154,7 +151,13 @@ def main(argv: list[str] | None = None) -> None:
         if goal is None
         else f"({goal[0]:.2f}, {goal[1]:.2f}) {math.degrees(goal[2]):.0f} deg"
     )
-    path_text = ", ".join(f"{label} {p.length:.2f} m" for p, label, _ in paths) or "none"
+    path_text = (
+        ", ".join(
+            f"{label} {p.length:.2f} m, {math.degrees(p.turning()):.0f} deg of turning"
+            for p, label, _ in paths
+        )
+        or "none"
+    )
     print(f"goal: {goal_text}; path: {path_text}")
 
     fig, ax = plt.subplots(figsize=(9, 9))

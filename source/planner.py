@@ -54,6 +54,18 @@ class Path:
         self.arc = np.concatenate([[0.0], np.cumsum(steps)])
         self.length = float(self.arc[-1])
 
+    def turning(self) -> float:
+        """Radians the robot turns along the path: from yaw 0 (the spawn's) to the first segment's
+        bearing, at each bend, and from the last bearing to the goal's yaw."""
+        xy = self.waypoints[:, :2]
+        d = np.diff(xy, axis=0)
+        d = d[np.hypot(*d.T) > 1e-9]
+        if not len(d):
+            return 0.0
+        bearing = np.arctan2(d[:, 1], d[:, 0])
+        course = np.concatenate([[self.waypoints[0, 2]], bearing, [self.waypoints[-1, 2]]])
+        return float(np.abs((np.diff(course) + np.pi) % (2 * np.pi) - np.pi).sum())
+
     def cross_track(self, pose: Pose | np.ndarray) -> tuple[float, float]:
         """``(distance, progress)``: the distance from ``pose``'s position to the nearest point
         of the path, and the metres along the path to that point."""

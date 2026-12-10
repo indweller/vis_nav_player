@@ -259,3 +259,16 @@ def test_a_held_fix_is_confirmed_in_the_map_frame():
     (attempt,) = localiser.attempts
     assert attempt["agreed"] and attempt["propagated"] == pytest.approx((1.0, 0.5, math.pi / 2))
     assert attempt["metres"] == pytest.approx(0.02)
+
+
+def test_turn_cost_comes_from_the_motion_unless_set():
+    from map_agent import Config, planner_options
+
+    motion = {
+        "FORWARD": {"dx": 0.03, "dyaw": 0.0},
+        "LEFT": {"dx": 0.0, "dyaw": 0.06},
+        "RIGHT": {"dx": 0.0, "dyaw": -0.06},
+    }
+    assert planner_options(Config(), motion)["turn_cost"] == pytest.approx(0.5)
+    assert planner_options(Config(turn_cost=0.2), motion)["turn_cost"] == 0.2
+    assert planner_options(Config(), {})["turn_cost"] == 0.05  # nothing calibrated

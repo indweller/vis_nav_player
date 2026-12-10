@@ -140,6 +140,9 @@ class Config:
     """FORWARD ticks per drive decision."""
     link_m: float = planner_module.LINK_M
     """The planner's link radius (metres) between mapped poses."""
+    turn_cost: float | None = None
+    """The planner's metres per radian of heading change; None: from the calibrated motion, a
+    FORWARD tick's dx over a turn tick's yaw in radians (about 0.57)."""
     guard_m: float = 0.07
     """The wall guard's range: metres to the wall in the centre column."""
     near_m: float = 0.15
@@ -161,12 +164,29 @@ def add_config_arguments(parser: argparse.ArgumentParser) -> None:
         if f.default is True:
             parser.add_argument("--no-" + flag[2:], dest=f.name, action="store_false")
         else:
-            parser.add_argument(flag, type=type(f.default), default=f.default)
+            parser.add_argument(
+                flag, type=float if f.default is None else type(f.default), default=f.default
+            )
 
 
 def config_from(args: argparse.Namespace) -> Config:
     """The ``Config`` of the flags ``add_config_arguments`` added."""
     return Config(**{f.name: getattr(args, f.name) for f in fields(Config)})
+
+
+def planner_options(config: Config, motion: dict[str, dict]) -> dict:
+    """The PlaceGraph keyword arguments ``config`` sets; the turn cost from ``motion`` unless set
+    (planner.TURN_COST if ``motion`` lacks FORWARD, LEFT or RIGHT)."""
+    turn_cost = config.turn_cost
+    if turn_cost is None:
+        turn_cost = planner_module.TURN_COST
+        if {"FORWARD", "LEFT", "RIGHT"} <= motion.keys():
+            turns = [abs(motion[a]["dyaw"]) for a in ("LEFT", "RIGHT")]
+            turn_cost = motion["FORWARD"]["dx"] / (sum(turns) / 2)
+    return {
+        "link_m": config.link_m,
+        "turn_cost": turn_cost,
+    }
 
 
 class RunLog:
@@ -259,7 +279,9 @@ class MapAgent(Agent):
         self.timings["motion calibration"] = time.perf_counter() - t
         t = time.perf_counter()
         self.planner = planner_module.PlaceGraph(
-            self.store, link_m=self.config.link_m, cache_path=self.root / LINKS_NAME
+            self.store,
+            **planner_options(self.config, self.motion),
+            cache_path=self.root / LINKS_NAME,
         )
         self.timings["planner"] = time.perf_counter() - t
         self.turn_rate = DEFAULT_TURN_DEG

@@ -27,7 +27,7 @@ import sys
 import numpy as np
 import planner as planner_module
 from goal import find_goal
-from map_agent import MapAgent, goal_views
+from map_agent import MapAgent, goal_views, planner_options
 from paths import ROOT
 
 OUT = ROOT / "results" / "baseline"
@@ -69,7 +69,8 @@ def data_folder(name: str) -> tuple[dict, list[np.ndarray]]:
     goal = (found.x, found.y, found.yaw)
     plan_m = {}
     for link_m in LINK_MS:
-        graph = planner_module.PlaceGraph(agent.store, link_m=link_m, cache_path=root / "links.npz")
+        options = {**planner_options(agent.config, agent.motion), "link_m": link_m}
+        graph = planner_module.PlaceGraph(agent.store, **options, cache_path=root / "links.npz")
         path = graph.plan(SPAWN, goal)
         plan_m[str(link_m)] = None if path is None else path.length
     summary = {
