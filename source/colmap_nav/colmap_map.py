@@ -17,7 +17,11 @@ most like it by VLAD, and an absolute pose from the matches with the fixed camer
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
@@ -67,6 +71,17 @@ def rootsift_vlad(image: np.ndarray, sift: cv2.SIFT, centers: np.ndarray) -> np.
     )
 
 
+@contextmanager
+def read_only_database(path: Path) -> Iterator[pycolmap.Database]:
+    """The database at ``path``, opened from a temporary copy: pycolmap has no read-only mode, and
+    opening a database rewrites its bytes."""
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / path.name
+        shutil.copyfile(path, copy)
+        with pycolmap.Database.open(copy) as db:
+            yield db
+
+
 class ColmapMap:
     def __init__(self, data: Path, model: str = MODEL) -> None:
         data = Path(data)
@@ -90,7 +105,7 @@ class ColmapMap:
         """Per route ``(images, 3)``: the registered stride images, in frame order."""
 
         self.point_ids, self.points, self.pixels, self.des = [], [], [], []
-        with pycolmap.Database.open(root / "database.db") as db:
+        with read_only_database(root / "database.db") as db:
             for im in images:
                 has = np.array([p.has_point3D() for p in im.points2D], bool)
                 ids = np.array([p.point3D_id for p in im.points2D], np.uint64)[has]
